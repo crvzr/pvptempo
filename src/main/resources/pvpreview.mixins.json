@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.pvpreview.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "MinecraftAttackMixin",
+    "ClientPacketListenerMixin",
+    "AbstractClientPlayerMixin",
+    "EntityRendererMixin",
+    "PlayerTabOverlayMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

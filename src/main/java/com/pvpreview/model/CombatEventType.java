@@ -1,0 +1,64 @@
+package com.pvpreview.model;
+
+public enum CombatEventType {
+    FIGHT_START("FIGHT_START", "EXCHANGES", 0xFF55FFFF),
+    FIGHT_END("FIGHT_END", "EXCHANGES", 0xFFAAAAAA),
+    EXCHANGE_START("EXCHANGE_START", "EXCHANGES", 0xFF55AAFF),
+    EXCHANGE_END("EXCHANGE_END", "EXCHANGES", 0xFF55AAFF),
+
+    ATTACK("ATTACK", "HITS", 0xFFE0E0E0),
+    HIT_CONFIRMED("HIT_CONFIRMED", "HITS", 0xFF55FF55),
+    CRIT_HIT("CRIT_HIT", "HITS", 0xFFFFFF55),
+    MISS("MISS", "HITS", 0xFFFF7755),
+    UNRESOLVED("UNRESOLVED", "HITS", 0xFF999999),
+    SPRINT_RESET("SPRINT_RESET", "HITS", 0xFF77FFAA),
+
+    DAMAGE_TAKEN("DAMAGE_TAKEN", "DAMAGE", 0xFFFF5555),
+    KNOCKBACK("KNOCKBACK", "DAMAGE", 0xFFFFAA55),
+    SHIELD_BLOCK("SHIELD_BLOCK", "DAMAGE", 0xFF88CCFF),
+    SHIELD_DISABLE("SHIELD_DISABLE", "MODE", 0xFFFFCC33),
+    TOTEM_POP("TOTEM_POP", "ITEMS", 0xFFFFDD55),
+
+    POTION("POTION", "ITEMS", 0xFFFF55AA),
+    GAPPLE("GAPPLE", "ITEMS", 0xFFFFD700),
+    XP_BOTTLE("XP_BOTTLE", "ITEMS", 0xFF88FF55),
+    PEARL("PEARL", "ITEMS", 0xFF33CCCC),
+    COBWEB("COBWEB", "ITEMS", 0xFFDDDDDD),
+    BUCKET("BUCKET", "ITEMS", 0xFFFF8833),
+
+    MACE_SMASH("MACE_SMASH", "MODE", 0xFF55FFFF),
+    STUN_SLAM("STUN_SLAM", "MODE", 0xFF66CCFF),
+    STUN_SLAM_MISS("STUN_SLAM_MISS", "MODE", 0xFFFFAA55),
+    SPEAR_THRUST("SPEAR_THRUST", "MODE", 0xFF66DDFF),
+    SPEAR_CHARGE("SPEAR_CHARGE", "MODE", 0xFF33BBFF),
+    WIND_CHARGE("WIND_CHARGE", "MODE", 0xFFCCEEFF),
+    CRYSTAL_PLACE("CRYSTAL_PLACE", "MODE", 0xFFFF55FF),
+    CRYSTAL_DETONATE("CRYSTAL_DETONATE", "MODE", 0xFFFF22CC),
+    ANCHOR_DETONATE("ANCHOR_DETONATE", "MODE", 0xFFAA44FF),
+    RAIL_PLACE("RAIL_PLACE", "MODE", 0xFFCCAA77),
+    CART_PLACE("CART_PLACE", "MODE", 0xFFFF6644),
+    CART_DETONATE("CART_DETONATE", "MODE", 0xFFFF3333),
+    CREEPER_PLACE("CREEPER_PLACE", "MODE", 0xFF55FF55);
+
+    private final String tag;
+    private final String category;
+    private final int color;
+
+    CombatEventType(String tag, String category, int color) {
+        this.tag = tag;
+        this.category = category;
+        this.color = color;
+    }
+
+    public String getTag() {
+        return tag;
+    }
+
+    public String getCategory() {
+        return category;
+    }
+
+    public int getColor() {
+        return color;
+    }
+}

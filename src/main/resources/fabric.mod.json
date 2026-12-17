@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "pvpreview",
+  "version": "${version}",
+  "name": "PvP Tempo",
+  "description": "Local-first Minecraft PvP combat review, hit confirmation telemetry, and AI coaching — pvptempo.com.",
+  "authors": [
+    "Alden"
+  ],
+  "license": "MIT",
+  "icon": "assets/pvpreview/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.pvpreview.PvPReviewClient"
+    ],
+    "oneconfig:config": [
+      "com.pvpreview.compat.PvPReviewOneConfigEntrypoint"
+    ]
+  },
+  "mixins": [
+    "pvpreview.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.10",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "oneconfig": "*"
+  }
+}
