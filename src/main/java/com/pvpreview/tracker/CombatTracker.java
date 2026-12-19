@@ -527,6 +527,18 @@ public class CombatTracker {
         if (eventId == 30 && entity.getId() != mc.player.getId()) {
             drillEngine.onShieldDisabled(mc, config.activeTrainingTactic);
         }
+        if (eventId == 35) { // EntityEvent.PROTECTED_FROM_DEATH (Totem pop)
+            String popMode = config.totemPopEffectMode != null ? config.totemPopEffectMode : "ALL";
+            String popFx = (config.totemEffect != null && !config.totemEffect.isBlank()) ? config.totemEffect : "none";
+            if (!"OFF".equals(popMode)
+                    && !"none".equals(popFx)
+                    && com.pvpreview.cosmetics.TempoCosmeticsManager.hasKillEffectAccess(config, popFx)) {
+                boolean isSelfPop = entity.getId() == mc.player.getId();
+                if ("ALL".equals(popMode) || ("ENEMY_ONLY".equals(popMode) && !isSelfPop)) {
+                    com.pvpreview.cosmetics.KillEffectEngine.triggerTotemPop(mc, entity, popFx);
+                }
+            }
+        }
         if (activeFight == null) return;
         long relMs = now - fightStartMs;
 

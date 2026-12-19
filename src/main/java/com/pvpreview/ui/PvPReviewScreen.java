@@ -97,7 +97,8 @@ public class PvPReviewScreen extends Screen {
     private static String reopenKillEffectId = null;
     private boolean showSettings = false;
     private boolean showCapes = false;
-    private int cosmeticsTab = 0; // 0 = Capes, 1 = Kill Effects
+    private int cosmeticsTab = 0; // 0 = Capes, 1 = Kill Effects, 2 = Totem Effects
+    private String previewTotemEffect = "";
     private int capeTab = 0; // 0 = All, 1 = Pro, 2 = Early Access
     private int capeListScroll = 0;
     private int capeListMaxScroll = 0;
@@ -861,9 +862,41 @@ public class PvPReviewScreen extends Screen {
                     });
                 });
 
-        // Tiny stat line right under the title
+        // Tiny stat line right under the title + Chess.com-style Accuracy & Move Badges
+        com.pvpreview.tracker.MoveAnnotator.MatchSummary gradeSum = com.pvpreview.tracker.MoveAnnotator.summarize(fight);
+        int badgesRightX = x + w;
+        if (gradeSum.accuracyPct() > 0) {
+            int bx = badgesRightX;
+            int[][] badgePairs = {
+                {gradeSum.blunder(), com.pvpreview.tracker.MoveAnnotator.Grade.BLUNDER.color},
+                {gradeSum.mistake(), com.pvpreview.tracker.MoveAnnotator.Grade.MISTAKE.color},
+                {gradeSum.great(), com.pvpreview.tracker.MoveAnnotator.Grade.GREAT.color},
+                {gradeSum.brilliant(), com.pvpreview.tracker.MoveAnnotator.Grade.BRILLIANT.color},
+            };
+            String[] badgeGlyphs = {"??", "?", "!", "!!"};
+            for (int bi = 0; bi < badgePairs.length; bi++) {
+                int cnt = badgePairs[bi][0];
+                if (cnt <= 0) continue;
+                int col = badgePairs[bi][1];
+                String txt = badgeGlyphs[bi] + " " + cnt;
+                int tw = McTheme.textWidth(font, txt) + 6;
+                bx -= tw + 3;
+                g.fill(bx, y + 21, bx + tw, y + 32, (col & 0x00FFFFFF) | 0x26000000);
+                g.renderOutline(bx, y + 21, tw, 11, (col & 0x00FFFFFF) | 0x88000000);
+                McTheme.drawText(g, font, txt, bx + 3, y + 23, col, true);
+            }
+            String accTxt = gradeSum.accuracyPct() + "% Acc";
+            int accW = McTheme.textWidth(font, accTxt) + 8;
+            bx -= accW + 4;
+            int accCol = gradeSum.accuracyPct() >= 82 ? 0xFF26C2A3 : (gradeSum.accuracyPct() >= 65 ? McTheme.TEXT_WHITE : 0xFFE6912C);
+            g.fill(bx, y + 21, bx + accW, y + 32, 0xFF14141B);
+            g.renderOutline(bx, y + 21, accW, 11, (accCol & 0x00FFFFFF) | 0x77000000);
+            McTheme.drawText(g, font, accTxt, bx + 4, y + 23, accCol, true);
+            badgesRightX = bx - 8;
+        }
         String quickLine = buildQuickStatLine(fight);
-        McTheme.drawText(g, font, McTheme.trimText(font, quickLine, w - 24), x + 23, y + 23, McTheme.TEXT_DIM, false);
+        int maxQuickW = Math.max(40, badgesRightX - (x + 23));
+        McTheme.drawText(g, font, McTheme.trimText(font, quickLine, maxQuickW), x + 23, y + 23, McTheme.TEXT_DIM, false);
 
         y += 38;
         g.fill(x, y, x + w, y + 1, McTheme.DIVIDER);
@@ -2401,7 +2434,18 @@ public class PvPReviewScreen extends Screen {
             String detail = ev.detail != null ? ev.detail : "";
             if (ev.distance != null) detail += String.format(Locale.ROOT, " (%.2fb)", ev.distance);
             int dx = x + 158;
-            McTheme.drawText(g, font, McTheme.trimText(font, detail, Math.max(40, x + w - 6 - dx)), dx, y + 3, McTheme.TEXT_LIGHT, false);
+            com.pvpreview.tracker.MoveAnnotator.Grade grade = com.pvpreview.tracker.MoveAnnotator.annotateEvent(fight, ev);
+            int badgeReserve = 0;
+            if (grade != null) {
+                String gTxt = grade.glyph + " " + grade.label;
+                int gw = McTheme.textWidth(font, gTxt) + 8;
+                int gx = x + w - gw - 4;
+                g.fill(gx, y + 2, gx + gw, y + 13, (grade.color & 0x00FFFFFF) | 0x2B000000);
+                g.renderOutline(gx, y + 2, gw, 11, (grade.color & 0x00FFFFFF) | 0x99000000);
+                McTheme.drawText(g, font, gTxt, gx + 4, y + 4, grade.color, true);
+                badgeReserve = gw + 10;
+            }
+            McTheme.drawText(g, font, McTheme.trimText(font, detail, Math.max(40, x + w - 6 - dx - badgeReserve)), dx, y + 3, McTheme.TEXT_LIGHT, false);
             y += 16;
             shown++;
         }
@@ -3216,7 +3260,7 @@ public class PvPReviewScreen extends Screen {
             case "supernova" -> 0xFFFF6B00;
             default -> 0xFF71717A;
         };
-        int accentCol = (cosmeticsTab == 1) ? fxAccent : (isOff ? 0xFF71717A : activePal[4]);
+        int accentCol = (cosmeticsTab == 1 || cosmeticsTab == 2) ? fxAccent : (isOff ? 0xFF71717A : activePal[4]);
         long now = System.currentTimeMillis();
         boolean equipFlash = now < capeEquipFlashMs;
 
@@ -3232,7 +3276,7 @@ public class PvPReviewScreen extends Screen {
         McTheme.drawText(g, font, "Cosmetics", mx + 30, my + 11, McTheme.TEXT_WHITE, true);
 
         int tabX = mx + 30 + McTheme.textWidth(font, "Cosmetics") + 14;
-        String[] cosTabs = {"Capes", "Kill Effects"};
+        String[] cosTabs = {"Capes", "Kill Effects", "Totem Effects"};
         for (int ti = 0; ti < cosTabs.length; ti++) {
             int tw = McTheme.textWidth(font, cosTabs[ti]) + 14;
             boolean activeTab = (cosmeticsTab == ti);
@@ -3269,8 +3313,8 @@ public class PvPReviewScreen extends Screen {
             bannerOffset = 19;
         }
 
-        if (cosmeticsTab == 1) {
-            renderKillEffectsTab(g, cfg, hasPro, mx, my + bannerOffset, modalW, modalH - bannerOffset, mouseX, mouseY, now);
+        if (cosmeticsTab == 1 || cosmeticsTab == 2) {
+            renderKillEffectsTab(g, cfg, hasPro, mx, my + bannerOffset, modalW, modalH - bannerOffset, mouseX, mouseY, now, cosmeticsTab == 2);
             return;
         }
 
@@ -3565,13 +3609,19 @@ public class PvPReviewScreen extends Screen {
     }
 
     private void renderKillEffectsTab(GuiGraphics g, ModConfig cfg, boolean hasPro, int mx, int my, int modalW, int modalH,
-                                      int mouseX, int mouseY, long now) {
+                                      int mouseX, int mouseY, long now, boolean isTotemMode) {
         boolean isOwner = TempoCosmeticsManager.isOwner(GeminiCoachService.getCurrentMcUsername());
-        String equipped = (cfg != null && cfg.killEffect != null && !cfg.killEffect.isBlank())
-                ? cfg.killEffect.trim().toLowerCase(Locale.ROOT) : "none";
-        if (previewKillEffect == null || previewKillEffect.isBlank()
-                || (TempoCosmeticsManager.isOwnerKillEffect(previewKillEffect) && !isOwner)) {
-            previewKillEffect = equipped;
+        String rawEquipped = isTotemMode
+                ? (cfg != null ? cfg.totemEffect : "none")
+                : (cfg != null ? cfg.killEffect : "none");
+        String equipped = (rawEquipped != null && !rawEquipped.isBlank())
+                ? rawEquipped.trim().toLowerCase(Locale.ROOT) : "none";
+        String curPreview = isTotemMode ? previewTotemEffect : previewKillEffect;
+        if (curPreview == null || curPreview.isBlank()
+                || (TempoCosmeticsManager.isOwnerKillEffect(curPreview) && !isOwner)) {
+            curPreview = equipped;
+            if (isTotemMode) previewTotemEffect = curPreview;
+            else previewKillEffect = curPreview;
         }
 
         String[] fxIds = {"tempo_dev_nova", "pulse", "crimson", "lightning", "gold", "void", "frostbite", "sakura", "supernova", "none"};
@@ -3581,7 +3631,7 @@ public class PvPReviewScreen extends Screen {
 
         int selIdx = fxIds.length - 1;
         for (int i = 0; i < fxIds.length; i++) {
-            if (fxIds[i].equals(previewKillEffect)) { selIdx = i; break; }
+            if (fxIds[i].equals(curPreview)) { selIdx = i; break; }
         }
         String selId = fxIds[selIdx];
         int accentCol = fxColors[selIdx];
@@ -3594,7 +3644,7 @@ public class PvPReviewScreen extends Screen {
         int listX = mx + 12;
         int cardsStartY = my + 34;
         int listW = Math.max(146, Math.min(176, (modalW - 36) * 42 / 100));
-        int cardsEndY = my + modalH - 12;
+        int cardsEndY = isTotemMode ? (my + modalH - 34) : (my + modalH - 12);
         int availListH = Math.max(40, cardsEndY - cardsStartY);
 
         java.util.List<String> rows = new java.util.ArrayList<>();
@@ -3642,7 +3692,7 @@ public class PvPReviewScreen extends Screen {
             curY += rowH + rowGap;
             if (ry + rowH < cardsStartY || ry > cardsEndY) continue;
 
-            boolean isSelected = fid.equals(previewKillEffect);
+            boolean isSelected = fid.equals(curPreview);
             boolean hasRowAccess = TempoCosmeticsManager.hasKillEffectAccess(cfg, fid);
             boolean isEquipped = hasRowAccess && fid.equals(equipped);
             boolean hovered = mouseX >= listX && mouseX < listX + cardW
@@ -3675,12 +3725,26 @@ public class PvPReviewScreen extends Screen {
             int clickH = Math.min(cardsEndY, ry + rowH) - clickTop;
             if (clickH > 0) {
                 String target = fid;
-                hitBoxes.add(new HitBox(listX, clickTop, cardW, clickH, () -> previewKillEffect = target));
+                hitBoxes.add(new HitBox(listX, clickTop, cardW, clickH, () -> {
+                    if (isTotemMode) previewTotemEffect = target;
+                    else previewKillEffect = target;
+                }));
             }
         }
         g.disableScissor();
         if (fxListMaxScroll > 0) {
             drawScrollbar(g, listX + listW - 3, cardsStartY, availListH, fxListScroll, fxListMaxScroll);
+        }
+
+        if (isTotemMode) {
+            String popMode = cfg != null && cfg.totemPopEffectMode != null ? cfg.totemPopEffectMode : "ALL";
+            String popLbl = "ENEMY_ONLY".equals(popMode) ? "Trigger: Enemy Only" : "Trigger: All Pops";
+            drawMinimalButton(g, listX, my + modalH - 28, listW, 18, popLbl, mouseX, mouseY, false,
+                    accentCol, () -> {
+                        if (cfg == null) return;
+                        cfg.totemPopEffectMode = "ENEMY_ONLY".equals(cfg.totemPopEffectMode) ? "ALL" : "ENEMY_ONLY";
+                        cfg.save();
+                    });
         }
 
         // Right column: Clean Kill Effect Stage
@@ -3726,18 +3790,18 @@ public class PvPReviewScreen extends Screen {
         int equipW = canTestInWorld ? stageW - testW - 5 : stageW;
         if (canEquip) {
             boolean alreadyEquipped = selId.equals(equipped);
+            String offLabel = isTotemMode ? "Totem Effect Off" : "Kill Effect Off";
+            String turnOffLabel = isTotemMode ? "Turn Off Totem Effect" : "Turn Off Kill Effect";
             String btnLbl = equipFlash && alreadyEquipped && !isOff
                     ? "★ Equipped!"
-                    : (alreadyEquipped ? (isOff ? "Kill Effect Off" : "Unequip " + title) : (isOff ? "Turn Off Kill Effect" : "Equip " + title));
+                    : (alreadyEquipped ? (isOff ? offLabel : "Unequip " + title) : (isOff ? turnOffLabel : "Equip " + title));
             boolean highlight = (!alreadyEquipped && !isOff) || (equipFlash && alreadyEquipped);
             drawMinimalButton(g, stageX, btnY, equipW, 18, btnLbl, mouseX, mouseY, highlight, accentCol, () -> {
                 if (cfg == null) return;
-                if (alreadyEquipped && !isOff) {
-                    cfg.killEffect = "none";
-                } else {
-                    cfg.killEffect = selId;
-                    if (!isOff) capeEquipFlashMs = System.currentTimeMillis() + 1200L;
-                }
+                String nextVal = (alreadyEquipped && !isOff) ? "none" : selId;
+                if (isTotemMode) cfg.totemEffect = nextVal;
+                else cfg.killEffect = nextVal;
+                if (!"none".equals(nextVal)) capeEquipFlashMs = System.currentTimeMillis() + 1200L;
                 cfg.save();
             });
         } else if (isDiscordFx) {
@@ -3773,7 +3837,11 @@ public class PvPReviewScreen extends Screen {
                             reopenKillEffectsNextOpen = true;
                             reopenKillEffectId = selId;
                             minecraft.setScreen(null);
-                            com.pvpreview.cosmetics.KillEffectEngine.triggerPreviewInWorld(minecraft, selId);
+                            if (isTotemMode) {
+                                com.pvpreview.cosmetics.KillEffectEngine.triggerTotemPopPreviewInWorld(minecraft, selId);
+                            } else {
+                                com.pvpreview.cosmetics.KillEffectEngine.triggerPreviewInWorld(minecraft, selId);
+                            }
                         }
                     });
         }
@@ -4328,10 +4396,10 @@ public class PvPReviewScreen extends Screen {
         boolean defaultAccent = (accent == McTheme.TEXT_WHITE || accent == 0xFFFFFFFF);
         if (McTheme.isEssential()) {
             int bg = active
-                    ? (hovered ? 0xFF1C8EFF : 0xFF007FFF)
+                    ? (hovered ? 0xFFFF2B3E : 0xFFE5192B)
                     : (hovered ? 0xFF383838 : 0xFF2B2B2B);
             int border = active
-                    ? 0xFF0066CC
+                    ? 0xFFB81222
                     : (hovered ? 0xFF4C4C4C : 0xFF3C3C3C);
             g.fill(x, y, x + w, y + h, bg);
             g.renderOutline(x, y, w, h, border);
@@ -4581,7 +4649,7 @@ public class PvPReviewScreen extends Screen {
                 int delta = (int) Math.round(-scrollY * 22.0);
                 if (delta == 0 && scrollY != 0) delta = scrollY > 0 ? -14 : 14;
                 capeListScroll = Math.max(0, Math.min(capeListMaxScroll, capeListScroll + delta));
-            } else if (cosmeticsTab == 1 && fxListMaxScroll > 0) {
+            } else if ((cosmeticsTab == 1 || cosmeticsTab == 2) && fxListMaxScroll > 0) {
                 int delta = (int) Math.round(-scrollY * 22.0);
                 if (delta == 0 && scrollY != 0) delta = scrollY > 0 ? -14 : 14;
                 fxListScroll = Math.max(0, Math.min(fxListMaxScroll, fxListScroll + delta));

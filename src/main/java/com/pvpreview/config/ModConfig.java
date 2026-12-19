@@ -62,7 +62,9 @@ public class ModConfig {
     public boolean advancedRecordingSettings = false; // OFF by default
     public int replayResolutionHeight = 480; // 360, 480, 720 (used when advancedRecordingSettings is true)
     public String uiTheme = "MINECRAFT"; // MINECRAFT, MODERN
-    public String killEffect = "none"; // none, crimson, lightning, gold, void
+    public String killEffect = "none"; // none, crimson, lightning, gold, void, frostbite, sakura, pulse, supernova, tempo_dev_nova
+    public String totemEffect = "none"; // independent elemental totem pop effect ID
+    public String totemPopEffectMode = "ALL"; // ALL, ENEMY_ONLY, OFF
     public String activeTrainingTactic = ""; // "", "stun_slam", "w_tap", etc.
     public String pngExportDir = "screenshots"; // screenshots, desktop, downloads, pictures, or custom path
     public int maxSavedMatches = 200;
@@ -94,6 +96,12 @@ public class ModConfig {
                     if (cfg.disabledServers == null) cfg.disabledServers = new java.util.ArrayList<>();
                     if (cfg.uiTheme == null || cfg.uiTheme.isBlank()) cfg.uiTheme = "MINECRAFT";
                     if (cfg.killEffect == null || cfg.killEffect.isBlank()) cfg.killEffect = "none";
+                    if (cfg.totemEffect == null || cfg.totemEffect.isBlank()) cfg.totemEffect = "none";
+                    if (cfg.totemPopEffectMode == null || (!"ALL".equals(cfg.totemPopEffectMode)
+                            && !"ENEMY_ONLY".equals(cfg.totemPopEffectMode)
+                            && !"OFF".equals(cfg.totemPopEffectMode))) {
+                        cfg.totemPopEffectMode = "ALL";
+                    }
                     if (cfg.pngExportDir == null || cfg.pngExportDir.isBlank()) cfg.pngExportDir = "screenshots";
                     if (cfg.maxSavedMatches < 10) cfg.maxSavedMatches = 200;
                 }

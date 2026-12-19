@@ -179,7 +179,7 @@ public final class McTheme {
     public static int topBarBg()   { return isEssential() ? 0xFF1E1E1E : (isModern() ? 0x78060608 : 0xDC09090C); }
     public static int sidebarBg()  { return isEssential() ? 0xFF1B1B1B : (isModern() ? 0x52060608 : 0xBA08080A); }
     public static int divider()    { return isEssential() ? 0xFF2E2E2E : (isModern() ? 0x22FFFFFF : 0x24FFFFFF); }
-    public static int accent()     { return isEssential() ? 0xFF007FFF : 0xFFE5192B; }
+    public static int accent()     { return 0xFFE5192B; }
     public static int panelBg()    { return isEssential() ? 0xFF1F1F1F : (isModern() ? 0xAA0A0A0D : 0xE609090C); }
     public static int cardBg()     { return isEssential() ? 0xFF242424 : (isModern() ? 0x660D0D11 : 0x99101014); }
     public static int cardBorder() { return isEssential() ? 0xFF333333 : (isModern() ? 0x22FFFFFF : 0x26FFFFFF); }
@@ -241,8 +241,8 @@ public final class McTheme {
      */
     public static void drawToggleSwitch(GuiGraphics g, int x, int y, int w, int h, boolean on, boolean hovered) {
         if (isEssential()) {
-            int track = on ? (hovered ? 0xFF1C8EFF : 0xFF007FFF) : (hovered ? 0xFF3C3C3C : 0xFF303030);
-            int bdr = on ? 0xFF0066CC : 0xFF424242;
+            int track = on ? (hovered ? 0xFFFF2B3E : 0xFFE5192B) : (hovered ? 0xFF3C3C3C : 0xFF303030);
+            int bdr = on ? 0xFFB81222 : 0xFF424242;
             g.fill(x, y, x + w, y + h, track);
             g.renderOutline(x, y, w, h, bdr);
             int knob = Math.max(6, h - 4);

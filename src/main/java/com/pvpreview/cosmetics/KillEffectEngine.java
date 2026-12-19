@@ -84,6 +84,34 @@ public final class KillEffectEngine {
         eff.tick++;
     }
 
+    /**
+     * Triggers a compact, vision-safe elemental totem pop particle burst matching the equipped kill effect.
+     */
+    public static void triggerTotemPop(Minecraft mc, net.minecraft.world.entity.Entity target, String effectId) {
+        if (mc == null || mc.level == null || target == null || effectId == null) return;
+        String fx = effectId.trim().toLowerCase(Locale.ROOT);
+        if (fx.isEmpty() || "none".equals(fx)) return;
+        ActiveEffect eff = new ActiveEffect("totem:" + fx, target.position(), 14);
+        ACTIVE.add(eff);
+        stepEffect(mc.level, eff);
+        eff.tick++;
+    }
+
+    public static void triggerTotemPopPreviewInWorld(Minecraft mc, String effectId) {
+        if (mc == null || mc.level == null || mc.player == null || effectId == null) return;
+        String fx = effectId.trim().toLowerCase(Locale.ROOT);
+        if (fx.isEmpty() || "none".equals(fx)) return;
+        Vec3 look = mc.player.getLookAngle();
+        Vec3 flat = new Vec3(look.x, 0.0, look.z);
+        if (flat.lengthSqr() < 1e-4) flat = new Vec3(0.0, 0.0, 1.0);
+        flat = flat.normalize();
+        Vec3 pos = mc.player.position().add(flat.scale(3.0));
+        ActiveEffect eff = new ActiveEffect("totem:" + fx, pos, 14);
+        ACTIVE.add(eff);
+        stepEffect(mc.level, eff);
+        eff.tick++;
+    }
+
     public static void tick(Minecraft mc) {
         if (mc == null || mc.level == null) {
             ACTIVE.clear();
@@ -111,6 +139,10 @@ public final class KillEffectEngine {
     }
 
     private static void stepEffect(ClientLevel level, ActiveEffect eff) {
+        if (eff.type.startsWith("totem:")) {
+            stepTotemPop(level, eff, eff.type.substring("totem:".length()));
+            return;
+        }
         switch (eff.type) {
             case "crimson" -> stepCrimson(level, eff);
             case "lightning" -> stepLightning(level, eff);
@@ -122,6 +154,94 @@ public final class KillEffectEngine {
             case "supernova" -> stepSupernova(level, eff);
             case "tempo_dev_nova" -> stepDevNova(level, eff);
             default -> {}
+        }
+    }
+
+    private static void stepTotemPop(ClientLevel level, ActiveEffect eff, String fx) {
+        Vec3 p = eff.pos;
+        int t = eff.tick;
+        var rng = level.random;
+
+        DustParticleOptions primary;
+        DustParticleOptions secondary;
+        net.minecraft.core.particles.ParticleOptions accent;
+        switch (fx) {
+            case "frostbite" -> {
+                primary = FROST_ICE;
+                secondary = FROST_WHITE;
+                accent = ParticleTypes.SNOWFLAKE;
+            }
+            case "lightning" -> {
+                primary = LIGHTNING_CYAN;
+                secondary = LIGHTNING_WHITE;
+                accent = ParticleTypes.ELECTRIC_SPARK;
+            }
+            case "gold" -> {
+                primary = GOLD_RICH;
+                secondary = GOLD_BRIGHT;
+                accent = ParticleTypes.END_ROD;
+            }
+            case "void" -> {
+                primary = VOID_DEEP;
+                secondary = VOID_BRIGHT;
+                accent = ParticleTypes.PORTAL;
+            }
+            case "sakura" -> {
+                primary = SAKURA_PINK;
+                secondary = SAKURA_SOFT;
+                accent = ParticleTypes.CHERRY_LEAVES;
+            }
+            case "supernova" -> {
+                primary = SOLAR_GOLD;
+                secondary = LIGHTNING_CYAN;
+                accent = ParticleTypes.END_ROD;
+            }
+            case "tempo_dev_nova" -> {
+                primary = DEV_RED;
+                secondary = DEV_WHITE;
+                accent = ParticleTypes.END_ROD;
+            }
+            default -> { // crimson, pulse
+                primary = CRIMSON_DEEP;
+                secondary = CRIMSON_BRIGHT;
+                accent = ParticleTypes.CRIT;
+            }
+        }
+
+        // Subtle elemental chime on tick 0 (doesn't drown out vanilla totem pop)
+        if (t == 0 && "frostbite".equals(fx)) {
+            level.playLocalSound(p.x, p.y + 1.0, p.z, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.55f, 1.45f, false);
+        }
+
+        // Crisp outward spiral burst mimicking vanilla totem particles without blocking crosshair
+        if (t <= 6) {
+            double radius = 0.45 + t * 0.15;
+            int count = (t <= 2) ? 14 : 8;
+            for (int i = 0; i < count; i++) {
+                double ang = (i * 2.0 * Math.PI / count) + t * 0.42 + rng.nextDouble() * 0.25;
+                double spreadY = 0.65 + rng.nextDouble() * 1.15;
+                double px = p.x + Math.cos(ang) * radius;
+                double py = p.y + spreadY;
+                double pz = p.z + Math.sin(ang) * radius;
+                double vx = Math.cos(ang) * 0.14;
+                double vy = 0.06 + rng.nextDouble() * 0.12;
+                double vz = Math.sin(ang) * 0.14;
+                level.addParticle((i % 2 == 0) ? primary : secondary, px, py, pz, vx, vy, vz);
+                if (i % 3 == 0) {
+                    level.addParticle(accent, px, py, pz, vx * 0.8, vy * 0.9, vz * 0.8);
+                }
+            }
+        } else if (t <= 12) {
+            // Soft lingering elemental sparkles drifting down
+            for (int i = 0; i < 4; i++) {
+                double ang = rng.nextDouble() * Math.PI * 2.0;
+                double r = 0.7 + rng.nextDouble() * 0.85;
+                level.addParticle(i % 2 == 0 ? secondary : accent,
+                        p.x + Math.cos(ang) * r,
+                        p.y + 0.5 + rng.nextDouble() * 1.3,
+                        p.z + Math.sin(ang) * r,
+                        0.0, -0.02, 0.0);
+            }
         }
     }
 
