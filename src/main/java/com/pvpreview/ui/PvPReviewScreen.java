@@ -48,11 +48,11 @@ public class PvPReviewScreen extends Screen {
     private FightRecord selectedMatch;
     private FightRecord compareTarget;
     private ReviewTab activeTab = ReviewTab.OVERVIEW;
-    private ReviewTab.DataSection dataSection = ReviewTab.DataSection.COMBAT;
+    private ReviewTab.DataSection dataSection = ReviewTab.DataSection.KEY;
     private String timelineFilter = "ALL";
     private String opponentFilter = null;
 
-    // Scroll offsets
+    // Scroll offsets (smoothly interpolated every frame)
     private int sidebarScroll = 0;
     private int sidebarMaxScroll = 0;
     private int bulletsScroll = 0;
@@ -62,6 +62,14 @@ public class PvPReviewScreen extends Screen {
     private int chatScroll = 0;
     private int chatMaxScroll = 0;
     private boolean scrollChatToBottom = false;
+
+    private double sidebarScrollTarget = 0, sidebarScrollCur = 0;
+    private double bulletsScrollTarget = 0, bulletsScrollCur = 0;
+    private double dataScrollTarget = 0, dataScrollCur = 0;
+    private double settingsScrollTarget = 0, settingsScrollCur = 0;
+    private double capeListScrollTarget = 0, capeListScrollCur = 0;
+    private double fxListScrollTarget = 0, fxListScrollCur = 0;
+    private long lastScrollAnimNs = 0L;
 
     // Coach state
     private EditBox coachInput;
@@ -119,7 +127,7 @@ public class PvPReviewScreen extends Screen {
     private static final float UI_FONT = 0.80f;
     private static final float SIDE_FONT = 0.76f;
     private int topBarH = 22;
-    private int footerH = 34;
+    private int footerH = 58;
     private int footerY;
     private int sideW;
     private int contentX, contentY, contentW, contentH;
@@ -144,6 +152,8 @@ public class PvPReviewScreen extends Screen {
     private long copiedSelFlashMs = 0L;
     private String lastSelectionMatchId = null;
     private String tacticsCategoryFilter = "All";
+    private String expandedTacticId = "";
+    private boolean showMatchMenu = false;
 
     public PvPReviewScreen(Screen parent) {
         super(Component.translatable("screen.pvpreview.title"));
@@ -153,6 +163,8 @@ public class PvPReviewScreen extends Screen {
     @Override
     protected void init() {
         super.init();
+        ModConfig initCfg = PvPReviewClient.getConfig();
+        McTheme.setStyle(initCfg != null ? initCfg.uiTheme : "MINECRAFT");
         computeLayout();
         refreshMatches(selectedMatch == null);
         if (needsActivationPrompt()) {
@@ -168,13 +180,13 @@ public class PvPReviewScreen extends Screen {
             }
         }
 
-        int inputY = footerY + 11;
-        int inputW = Math.max(120, colW - 64);
-        coachInput = new EditBox(this.font, colX + 8, inputY + 6, inputW - 16, 12, McTheme.uiText("Ask Coach"));
+        int inputY = footerY + 29;
+        int inputW = Math.max(120, colW - 66);
+        coachInput = new EditBox(this.font, colX + 20, inputY + 8, inputW - 28, 12, McTheme.uiText("Ask Coach"));
         coachInput.setBordered(false);
         coachInput.setMaxLength(280);
         coachInput.setTextColor(0xFFFFFFFF);
-        coachInput.setHint(McTheme.uiText("Ask anything about this fight..."));
+        coachInput.setHint(McTheme.uiText(McTheme.isStudio() ? "Ask AI Coach..." : "Ask AI Coach anything (fights, routine, tier gaps)..."));
         addRenderableWidget(coachInput);
 
         ModConfig cfg = PvPReviewClient.getConfig();
@@ -196,12 +208,26 @@ public class PvPReviewScreen extends Screen {
     }
 
     private void computeLayout() {
-        sideW = Math.max(94, Math.min(136, (int) (this.width * 0.145)));
-        contentX = sideW;
-        contentY = topBarH;
-        contentW = Math.max(160, this.width - sideW);
-        contentH = this.height - topBarH;
-        footerY = this.height - footerH;
+        if (McTheme.isStudio()) {
+            // Concept A2 — Clean Floating HUD (no left sidebar, centered floating sheet with real margins)
+            sideW = 0;
+            topBarH = studioOuterY() + 20;
+            contentX = 0;
+            contentY = topBarH;
+            contentW = this.width;
+            contentH = this.height - topBarH;
+            footerH = 0;
+            footerY = this.height;
+        } else {
+            topBarH = 22;
+            sideW = Math.max(94, Math.min(136, (int) (this.width * 0.145)));
+            contentX = sideW;
+            contentY = topBarH;
+            contentW = Math.max(160, this.width - sideW);
+            contentH = this.height - topBarH;
+            footerH = 58;
+            footerY = this.height - footerH;
+        }
 
         // Wide centered reading column on Overview for side-by-side Good / To Improve cards
         int padX = Math.max(8, Math.min(18, contentW / 32));
@@ -313,7 +339,7 @@ public class PvPReviewScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        if (McTheme.isModern()) {
+        if (McTheme.isModern() || McTheme.isStudio()) {
             this.renderBlurredBackground(g);
         }
         g.fillGradient(0, 0, this.width, this.height, McTheme.canvasTop(), McTheme.canvasBot());
@@ -323,6 +349,8 @@ public class PvPReviewScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         ModConfig themeCfg = PvPReviewClient.getConfig();
         McTheme.setStyle(themeCfg != null ? themeCfg.uiTheme : "MINECRAFT");
+        stepSmoothScrolls();
+        computeLayout();
         renderBackground(g, mouseX, mouseY, partialTick);
         hitBoxes.clear();
 
@@ -336,15 +364,29 @@ public class PvPReviewScreen extends Screen {
             }
         }
 
-        renderTopBar(g, mouseX, mouseY);
-        renderSidebar(g, mouseX, mouseY);
+        if (McTheme.isStudio()) {
+            renderStudioFloatingTopBar(g, mouseX, mouseY);
+        } else {
+            renderTopBar(g, mouseX, mouseY);
+            renderSidebar(g, mouseX, mouseY);
+        }
         renderMainArea(g, mouseX, mouseY);
+        if (McTheme.isStudio() && showMatchMenu && !showSettings && !showCapes) {
+            renderStudioMatchMenu(g, mouseX, mouseY);
+        }
 
         boolean congratsOpen = shouldShowLifetimeCongrats();
         if (congratsOpen) {
             renderLifetimeCongratsOverlay(g, mouseX, mouseY);
         }
 
+        boolean suppressVanillaCoach = McTheme.isStudio()
+                && activeTab == ReviewTab.OVERVIEW
+                && !showSettings && !showCapes && !congratsOpen
+                && coachInput != null && coachInput.visible;
+        if (suppressVanillaCoach) {
+            coachInput.visible = false;
+        }
         if (showSettings) {
             renderSettingsModal(g, mouseX, mouseY);
             super.render(g, mouseX, mouseY, partialTick);
@@ -353,6 +395,723 @@ public class PvPReviewScreen extends Screen {
             super.render(g, mouseX, mouseY, partialTick);
         } else {
             super.render(g, mouseX, mouseY, partialTick);
+        }
+        if (suppressVanillaCoach) {
+            coachInput.visible = true;
+        }
+    }
+
+    // ==================== CONCEPT A2: CLEAN FLOATING HUD (NO SIDEBAR, ZERO SLOP) ====================
+    private int studioSheetW() {
+        return Math.max(320, Math.min(480, (int) (this.width * 0.72)));
+    }
+
+    private int studioSheetX() {
+        return (this.width - studioSheetW()) / 2;
+    }
+
+    private int studioOuterY() {
+        return Math.max(8, Math.min(20, this.height / 18));
+    }
+
+    private void renderStudioFloatingTopBar(GuiGraphics g, int mouseX, int mouseY) {
+        int sx = studioSheetX();
+        int swTotal = studioSheetW();
+        int barY = studioOuterY();
+
+        // Left: Crisp vector Tempo monogram | Match Switcher
+        int bx = sx;
+        McTheme.drawTempoLogoSmooth(g, bx, barY + 3, 7.5f);
+        drawScaledText(g, "Tempo", bx + 12, barY + 4, McTheme.STUDIO_TEXT_PRIMARY, false, 0.68f);
+        int lx = bx + 12 + sw("Tempo", 0.68f) + 7;
+        McTheme.drawHairlineV(g, lx, barY + 2, 9, 0xFF222226);
+        lx += 7;
+
+        // Match switcher button
+        FightRecord sel = selectedMatch;
+        String oppLbl = sel != null && sel.opponentName != null ? sel.opponentName : "Matches";
+        String resTag = sel == null ? "" : ((sel.result == FightResult.WIN ? "W" : (sel.result == FightResult.LOSS ? "L" : "·")) + " · " + sel.formattedDuration());
+        String trimOpp = McTheme.trimText(font, oppLbl, 96);
+        int swBtnW = Math.min(144, sw(trimOpp, 0.62f) + (resTag.isEmpty() ? 0 : sw(resTag, 0.56f) + 5) + 18);
+        boolean swHov = !showSettings && !showCapes && mouseX >= lx && mouseX < lx + swBtnW && mouseY >= barY && mouseY < barY + 14;
+        McTheme.drawCleanCard(g, lx, barY, swBtnW, 14, (swHov || showMatchMenu) ? 0xFF17171B : 0xFF111113, (swHov || showMatchMenu) ? 0xFF2D2D34 : 0xFF202024);
+        drawScaledText(g, trimOpp, lx + 5, barY + 4, McTheme.STUDIO_TEXT_PRIMARY, false, 0.62f);
+        if (!resTag.isEmpty()) {
+            drawScaledText(g, resTag, lx + 5 + sw(trimOpp, 0.62f) + 4, barY + 4, 0xFF6E6E77, false, 0.56f);
+        }
+        drawScaledText(g, "v", lx + swBtnW - 8, barY + 4, 0xFF6E6E77, false, 0.54f);
+        hitBoxes.add(new HitBox(lx, barY, swBtnW, 14, () -> showMatchMenu = !showMatchMenu));
+
+        // Right: Cosmetics   Settings | crvzr  × (all drawn at exact matched scale 0.60f!)
+        int rx = sx + swTotal;
+        rx -= 10;
+        drawScaledLink(g, rx, barY + 1, 10, 12, "×", 0.66f, mouseX, mouseY, 0xFF6E6E77, McTheme.STUDIO_TEXT_BRIGHT, this::onClose);
+        rx -= 6;
+
+        String latestVer = UpdateChecker.getLatestAvailableVersion();
+        if (latestVer != null && !latestVer.isBlank()) {
+            String updLbl = "v" + latestVer;
+            int uw = sw(updLbl, 0.58f) + 4;
+            rx -= uw;
+            drawScaledLink(g, rx, barY + 1, uw, 12, updLbl, 0.58f, mouseX, mouseY, McTheme.STUDIO_WIN, McTheme.STUDIO_TEXT_BRIGHT,
+                    () -> openExternalUrl(UpdateChecker.getDownloadUrl()));
+            rx -= 6;
+        }
+
+        String curUser = GeminiCoachService.getCurrentMcUsername();
+        String uName = (curUser != null && !curUser.isBlank()) ? curUser : "Player";
+        int uw2 = sw(uName, 0.62f);
+        rx -= uw2;
+        drawScaledText(g, uName, rx, barY + 4, 0xFFD4D4D8, false, 0.62f);
+        rx -= 8;
+        g.fill(rx, barY + 2, rx + 1, barY + 11, 0xFF222226);
+        rx -= 8;
+
+        int setW = sw("Settings", 0.60f) + 4;
+        rx -= setW;
+        drawScaledLink(g, rx, barY + 1, setW, 12, "Settings", 0.60f, mouseX, mouseY,
+                showSettings ? McTheme.STUDIO_TEXT_BRIGHT : 0xFF6E6E77, McTheme.STUDIO_TEXT_BRIGHT, () -> {
+                    showMatchMenu = false;
+                    showSettings = !showSettings;
+                    if (showSettings) {
+                        showCapes = false;
+                        PvPReviewClient.getCoachService().refreshUsageAsync(PvPReviewClient.getConfig());
+                    }
+                    rebindingKey = null;
+                    updateWidgetVisibility();
+                });
+        rx -= 10;
+
+        int cosW = sw("Cosmetics", 0.60f) + 4;
+        rx -= cosW;
+        drawScaledLink(g, rx, barY + 1, cosW, 12, "Cosmetics", 0.60f, mouseX, mouseY,
+                showCapes ? McTheme.STUDIO_TEXT_BRIGHT : 0xFF6E6E77, McTheme.STUDIO_TEXT_BRIGHT, () -> {
+                    showMatchMenu = false;
+                    showCapes = !showCapes;
+                    if (showCapes) {
+                        showSettings = false;
+                        rebindingKey = null;
+                        discordClaimStatus = "";
+                        ModConfig c = PvPReviewClient.getConfig();
+                        if (c != null) {
+                            if (!c.seenCosmetics) { c.seenCosmetics = true; c.save(); }
+                            previewCapeId = c.selectedCape != null ? c.selectedCape : "tempo_obsidian";
+                            previewKillEffect = c.killEffect != null ? c.killEffect : "none";
+                            TempoCosmeticsManager.refreshAsync(c);
+                        }
+                    }
+                    updateWidgetVisibility();
+                });
+
+        // Center: Flat minimal text navigation (Overview  Data  Replay  Practice)
+        ReviewTab[] tabs = ReviewTab.values();
+        int navGap = 11;
+        int navTotalW = 0;
+        for (int i = 0; i < tabs.length; i++) {
+            navTotalW += sw(tabs[i].getLabel(), 0.64f);
+            if (i < tabs.length - 1) navTotalW += navGap;
+        }
+        int navLeftBound = lx + swBtnW + 8;
+        int navRightBound = rx - 8;
+        int nx = Math.max(navLeftBound, (navLeftBound + navRightBound - navTotalW) / 2);
+        if (nx + navTotalW <= navRightBound + 4) {
+            for (ReviewTab tab : tabs) {
+                boolean active = tab == activeTab && !showSettings && !showCapes;
+                int tw = sw(tab.getLabel(), 0.64f);
+                boolean hov = mouseX >= nx - 3 && mouseX < nx + tw + 3 && mouseY >= barY && mouseY < barY + 14;
+                drawScaledText(g, tab.getLabel(), nx, barY + 4,
+                        active ? McTheme.STUDIO_TEXT_BRIGHT : (hov ? 0xFFD4D4D8 : 0xFF6E6E77), false, 0.64f);
+                final ReviewTab target = tab;
+                hitBoxes.add(new HitBox(nx - 3, barY, tw + 6, 14, () -> {
+                    showMatchMenu = false;
+                    activeTab = target;
+                    showSettings = false;
+                    showCapes = false;
+                    dataScroll = 0;
+                    updateWidgetVisibility();
+                }));
+                nx += tw + navGap;
+            }
+        }
+    }
+
+    private void renderStudioMatchMenu(GuiGraphics g, int mouseX, int mouseY) {
+        int sx = studioSheetX();
+        int lx = sx + 12 + sw("Tempo", 0.68f) + 14;
+        int menuX = lx;
+        int menuY = studioOuterY() + 16;
+        int menuW = 176;
+        int maxRows = Math.min(8, Math.max(1, displayedMatches.size()));
+        int rowH = 15;
+        int menuH = 8 + maxRows * rowH + (opponentFilter != null ? 14 : 0);
+
+        McTheme.fillRoundedRect(g, menuX + 2, menuY + 3, menuW, menuH, 4, 0x77000000);
+        McTheme.drawCleanCard(g, menuX, menuY, menuW, menuH, 0xFF0E0E11, 0xFF27272C);
+
+        int ry = menuY + 5;
+        if (opponentFilter != null) {
+            drawTextLink(g, menuX + 8, ry, menuW - 16, 12, "Clear filter (" + opponentFilter + ")", mouseX, mouseY,
+                    0xFF71717A, McTheme.STUDIO_TEXT_BRIGHT, () -> {
+                        opponentFilter = null;
+                        refreshMatches(true);
+                    });
+            ry += 15;
+        }
+        if (displayedMatches.isEmpty()) {
+            drawScaledText(g, "No matches yet", menuX + 8, ry + 4, 0xFF6E6E77, false, 0.72f);
+            return;
+        }
+        for (int i = 0; i < maxRows; i++) {
+            FightRecord rec = displayedMatches.get(i);
+            boolean sel = selectedMatch != null && rec.id.equals(selectedMatch.id);
+            boolean hov = mouseX >= menuX + 4 && mouseX < menuX + menuW - 4 && mouseY >= ry && mouseY < ry + rowH;
+            if (sel || hov) {
+                McTheme.fillRoundedRect(g, menuX + 4, ry, menuW - 8, rowH - 1, 2, sel ? 0xFF1A1A1F : 0xFF151519);
+            }
+            String opp = rec.opponentName != null ? rec.opponentName : "Unknown";
+            drawScaledText(g, McTheme.trimText(font, opp, 108), menuX + 8, ry + 5,
+                    sel ? McTheme.STUDIO_TEXT_BRIGHT : 0xFFD4D4D8, false, 0.72f);
+            PvPMode m = rec.mode != null ? rec.mode : PvPMode.DUEL;
+            String resChar = rec.result == FightResult.WIN ? "W" : (rec.result == FightResult.LOSS ? "L" : "·");
+            String meta = resChar + " · " + m.getDisplayName();
+            if (hov && rec.result != FightResult.LIVE) {
+                int dx = menuX + menuW - 14;
+                boolean dh = mouseX >= dx - 2 && mouseX < dx + 10 && mouseY >= ry && mouseY < ry + rowH;
+                drawScaledText(g, "×", dx, ry + 5, dh ? McTheme.STUDIO_ERROR : 0xFF71717A, false, 0.72f);
+                FightRecord target = rec;
+                hitBoxes.add(new HitBox(dx - 2, ry, 12, rowH, () -> {
+                    PvPReviewClient.getStorage().delete(target.id);
+                    refreshMatches(true);
+                }));
+            } else {
+                drawScaledText(g, meta, menuX + menuW - sw(meta, 0.64f) - 8, ry + 5, 0xFF6E6E77, false, 0.64f);
+            }
+            FightRecord target = rec;
+            hitBoxes.add(new HitBox(menuX + 4, ry, menuW - 22, rowH, () -> {
+                selectedMatch = target;
+                showMatchMenu = false;
+                bulletsScroll = 0;
+                dataScroll = 0;
+                chatScroll = 0;
+                reviewError = "";
+                replayPlaying = false;
+                replayTimeMs = 0.0;
+                updateWidgetVisibility();
+                autoRequestReviewIfNeeded();
+            }));
+            ry += rowH;
+        }
+    }
+
+    private void renderStudioOverview(GuiGraphics g, FightRecord fight, int mouseX, int mouseY) {
+        selectableLines.clear();
+        if (!java.util.Objects.equals(lastSelectionMatchId, fight.id)) {
+            lastSelectionMatchId = fight.id;
+            clearTextSelection();
+        }
+        PvPMode mode = fight.mode != null ? fight.mode : PvPMode.DUEL;
+        FightMetrics fm = fight.metrics != null ? fight.metrics : new FightMetrics();
+
+        // Centered Floating Obsidian Sheet (1:1 Concept A2 proportions with real margins on all 4 sides)
+        int outerY = studioOuterY();
+        int sheetW = studioSheetW();
+        int sheetX = studioSheetX();
+        int sheetY = topBarH;
+        int sheetH = Math.max(150, this.height - sheetY - outerY);
+        int padX = Math.max(14, Math.min(20, sheetW / 24));
+        int innerX = sheetX + padX;
+        int innerW = sheetW - padX * 2;
+
+        // Soft drop shadow + crisp anti-aliased floating obsidian sheet (r = 5 matches Paper Concept A2)
+        McTheme.fillRoundedRect(g, sheetX + 2, sheetY + 4, sheetW, sheetH, 5, 0x66000000);
+        McTheme.fillRoundedRect(g, sheetX, sheetY, sheetW, sheetH, 5, 0xF50C0C0E);
+
+        boolean locked = needsActivationPrompt();
+        List<CoachMessage> activeMessages = getActiveCoachMessages(fight);
+
+        // Compact Bottom Docked Coach Bar (ALWAYS visible without scrolling)
+        int inputBoxH = 18;
+        int coachHdrH = 10;
+        int dockH = locked ? 28 : (6 + coachHdrH + 4 + inputBoxH + 6);
+        int dockY = sheetY + sheetH - dockH;
+        int bodyTop = sheetY + 9;
+        int bodyBot = dockY - 3;
+        int bodyH = Math.max(50, bodyBot - bodyTop);
+
+        boolean basicPreview = com.pvpreview.coach.GeminiCoachService.TEMP_PREVIEW_BASIC;
+        List<String> wellItems = !basicPreview && fight.aiReviewed && !fight.coachWell.isEmpty()
+                ? fight.coachWell : LocalCoachEngine.analyzeWell(fight);
+        List<String> betterItems = !basicPreview && fight.aiReviewed && !fight.coachBetter.isEmpty()
+                ? fight.coachBetter : LocalCoachEngine.analyzeBetter(fight);
+
+        // Tight Paper Concept A2 vertical rhythm so Header + Timeline + Stats + Worked/To fix ALL fit cleanly
+        float bodyScale = 0.64f;
+        int hdrH = 20;
+        int tlH = 44;
+        int statH = 20;
+        int splitGap = 16;
+        int wellW = Math.max(84, (int) ((innerW - splitGap) * 0.40));
+        int fixW = Math.max(100, innerW - splitGap - wellW);
+        int wellWrapW = Math.max(48, (int) (wellW / bodyScale));
+        int fixWrapW = Math.max(56, (int) (fixW / bodyScale));
+
+        int mWell = 10;
+        for (String item : wellItems) mWell += McTheme.wrapText(font, item, wellWrapW).size() * 8 + 4;
+        int mFix = 10;
+        if (!reviewError.isEmpty()) mFix += McTheme.wrapText(font, reviewError, fixWrapW).size() * 8 + 4;
+        for (String item : betterItems) mFix += McTheme.wrapText(font, item, fixWrapW).size() * 8 + 4;
+        int diagH = locked ? 60 : Math.max(38, Math.max(mWell, mFix) + 4);
+
+        boolean showChatThread = !locked && !activeMessages.isEmpty();
+        int threadH = 0;
+        if (showChatThread) {
+            for (CoachMessage cm : activeMessages) {
+                threadH += 9 + McTheme.wrapText(font, cm.text != null ? cm.text : "", Math.max(60, (int) ((innerW - 12) / bodyScale))).size() * 8 + 4;
+            }
+            threadH += 8;
+        }
+
+        int totalBodyH = hdrH + 6 + tlH + 6 + statH + 6 + diagH + threadH + 6;
+        bulletsMaxScroll = Math.max(0, totalBodyH - bodyH);
+        bulletsScroll = Math.max(0, Math.min(bulletsScroll, bulletsMaxScroll));
+
+        g.enableScissor(sheetX + 1, sheetY + 1, sheetX + sheetW - 1, dockY - 1);
+        int y = bodyTop - bulletsScroll;
+
+        // 1) Compact Match Header (exact matched scales — zero clipped Refresh or oversized PNG/Copy!)
+        int actRight = innerX + innerW;
+        int actY = y + 1;
+        if (fight.result != FightResult.LIVE && actY >= sheetY && actY + 14 <= dockY) {
+            String aiLbl = reviewLoading ? "Thinking..." : (fight.aiReviewed ? "Refresh" : "Ask AI");
+            int aiW = sw(aiLbl, 0.62f) + 14;
+            actRight -= aiW;
+            drawStudioBtn(g, actRight, actY, aiW, 14, aiLbl, 0.62f, mouseX, mouseY, false, () -> {
+                if (!reviewLoading) triggerAiMatchReview(fight);
+            });
+
+            boolean isCopied = System.currentTimeMillis() < copiedUntilMs;
+            String copyLbl = isCopied ? "Copied" : "Copy";
+            int copyW = sw(copyLbl, 0.62f) + 6;
+            actRight -= (copyW + 8);
+            drawScaledLink(g, actRight, actY + 1, copyW, 12, copyLbl, 0.62f, mouseX, mouseY, 0xFF6E6E77, McTheme.STUDIO_TEXT_BRIGHT, () -> {
+                copyMatchSummary(fight);
+                copiedUntilMs = System.currentTimeMillis() + 2000L;
+            });
+
+            boolean isPngSaved = System.currentTimeMillis() < pngSavedUntilMs;
+            String pngLbl = isPngSaved ? "Saved" : "PNG";
+            int pngW = sw(pngLbl, 0.62f) + 6;
+            actRight -= (pngW + 8);
+            drawScaledLink(g, actRight, actY + 1, pngW, 12, pngLbl, 0.62f, mouseX, mouseY, 0xFF6E6E77, McTheme.STUDIO_TEXT_BRIGHT, () -> {
+                pngSavedUntilMs = System.currentTimeMillis() + 2600L;
+                java.nio.file.Path gameDir = Minecraft.getInstance().gameDirectory.toPath();
+                ModConfig c = PvPReviewClient.getConfig();
+                String exportDir = c != null ? c.pngExportDir : "screenshots";
+                java.util.concurrent.CompletableFuture.runAsync(() -> {
+                    try { MatchCardExporter.exportPng(fight, gameDir, exportDir); } catch (Exception ignored) {}
+                });
+            });
+        }
+
+        String oppRaw = fight.opponentName != null ? fight.opponentName : "Unknown";
+        String resWord = niceResult(fight.result);
+        int resW = sw(resWord, 0.64f);
+        int titleAvail = Math.max(44, actRight - innerX - resW - 10);
+        String oppTrim = McTheme.trimText(font, oppRaw, (int) (titleAvail / 0.96f));
+        drawScaledText(g, oppTrim, innerX, y, 0xFFFAFAFA, false, 0.96f);
+        drawScaledText(g, resWord, innerX + sw(oppTrim, 0.96f) + 6, y + 2, 0xFFA1A1AA, false, 0.64f);
+
+        H2HStats h2h = computeH2H(fight.opponentName);
+        String subMeta = mode.getDisplayName() + " · " + fight.formattedDuration()
+                + " · " + (fight.result == FightResult.LIVE ? "Live" : McTheme.fmtRelativeTime(fight.startedAtEpochMs))
+                + (h2h != null && h2h.total >= 2 ? " · " + h2h.wins + "–" + h2h.losses + " H2H" : "");
+        drawScaledText(g, subMeta, innerX, y + 11, 0xFF6E6E77, false, 0.60f);
+        if (y + 10 >= sheetY && y + 20 <= dockY) {
+            hitBoxes.add(new HitBox(innerX, y + 10, Math.min(sw(mode.getDisplayName(), 0.60f) + 6, 70), 10, () -> {
+                PvPMode[] modes = PvPMode.values();
+                fight.mode = modes[(mode.ordinal() + 1) % modes.length];
+                fight.localCoachNotes = LocalCoachEngine.analyze(fight);
+                PvPReviewClient.getStorage().save(fight);
+            }));
+        }
+        y += hdrH + 6;
+
+        // 2) Signature Health Timeline WITH Key Points (smooth physical-pixel vector curves + anti-aliased dots)
+        McTheme.drawHairlineH(g, innerX, y, innerW, 0xFF1A1A1E);
+        drawScaledText(g, "Health timeline", innerX, y + 4, 0xFF71717A, false, 0.58f);
+        int legX = innerX + sw("Health timeline", 0.58f) + 10;
+        drawScaledText(g, "— You", legX, y + 4, 0xFFA1A1AA, false, 0.54f);
+        drawScaledText(g, "— " + McTheme.trimText(font, oppRaw, 48), legX + sw("— You", 0.54f) + 6, y + 4, 0xFF52525B, false, 0.54f);
+
+        String watchLbl = locked ? "Preview replay ›" : "Watch replay ›";
+        int watchW = sw(watchLbl, 0.58f) + 4;
+        if (y + 2 >= sheetY && y + 13 <= dockY) {
+            drawScaledLink(g, innerX + innerW - watchW, y + 1, watchW, 11, watchLbl, 0.58f, mouseX, mouseY,
+                    0xFFA1A1AA, 0xFFFAFAFA, () -> {
+                        activeTab = ReviewTab.REPLAY;
+                        pendingReplaySeekMs = 0.0;
+                        updateWidgetVisibility();
+                    });
+        }
+
+        int gx = innerX;
+        int gy = y + 12;
+        int gw = innerW;
+        int gh = 22;
+        McTheme.drawHairlineH(g, gx, gy + gh / 2, gw, 0xFF161619);
+
+        long tlMaxMs = Math.max(1L, fight.durationMs);
+        List<HpSample> samples = fight.hpSamples;
+        double maxHp = 22.0;
+        if (samples != null) {
+            for (HpSample s : samples) {
+                if (s.selfHp != null && s.selfHp > maxHp) maxHp = s.selfHp;
+                if (s.oppHp != null && s.oppHp > maxHp) maxHp = s.oppHp;
+            }
+        }
+
+        // Compute worst self burst & best opp burst key points directly from hpSamples
+        long worstMs = -1, bestMs = -1;
+        double worstDrop = 0, bestDrop = 0;
+        double worstSelfHp = 10, bestOppHp = 10;
+        if (samples != null && samples.size() >= 3) {
+            for (int i = 0; i < samples.size(); i++) {
+                HpSample a = samples.get(i);
+                for (int j = i + 1; j < samples.size(); j++) {
+                    HpSample b = samples.get(j);
+                    long dt = b.relMs - a.relMs;
+                    if (dt > 3500L) break;
+                    if (dt < 400L) continue;
+                    if (a.selfHp != null && b.selfHp != null && (a.selfHp - b.selfHp) > worstDrop) {
+                        worstDrop = a.selfHp - b.selfHp;
+                        worstMs = b.relMs;
+                        worstSelfHp = b.selfHp;
+                    }
+                    if (a.oppHp != null && b.oppHp != null && (a.oppHp - b.oppHp) > bestDrop) {
+                        bestDrop = a.oppHp - b.oppHp;
+                        bestMs = b.relMs;
+                        bestOppHp = b.oppHp;
+                    }
+                }
+            }
+        }
+
+        // Draw crisp dashed hairline drop-lines for key points
+        float wxF = -1f, bxF = -1f;
+        if (worstDrop >= 4.0 && worstMs >= 0) {
+            wxF = gx + 2f + (float) ((gw - 4) * Math.min(1.0, Math.max(0.0, worstMs / (double) tlMaxMs)));
+            for (int dy = gy + 2; dy < gy + gh; dy += 4) {
+                McTheme.drawHairlineV(g, Math.round(wxF), dy, Math.min(2, gy + gh - dy), 0xFF3F3F46);
+            }
+        }
+        if (bestDrop >= 4.0 && bestMs >= 0 && Math.abs(bestMs - worstMs) > 2500L) {
+            bxF = gx + 2f + (float) ((gw - 4) * Math.min(1.0, Math.max(0.0, bestMs / (double) tlMaxMs)));
+            for (int dy = gy + 2; dy < gy + gh; dy += 4) {
+                McTheme.drawHairlineV(g, Math.round(bxF), dy, Math.min(2, gy + gh - dy), 0xFF3F3F46);
+            }
+        }
+
+        // Draw anti-aliased physical-pixel vector curves
+        if (samples == null || samples.size() < 2) {
+            drawScaledText(g, "Not enough health data", gx + (gw - sw("Not enough health data", 0.64f)) / 2, gy + gh / 2 - 3, 0xFF52525B, false, 0.64f);
+        } else {
+            int n = samples.size();
+            int step = Math.max(1, n / 48); // keep segments clean & smooth without micro-jitter
+            float prevOppX = -1f, prevOppY = -1f;
+            float prevSelfX = -1f, prevSelfY = -1f;
+            for (int i = 0; i < n; i += step) {
+                int idx = Math.min(i, n - 1);
+                HpSample s = samples.get(idx);
+                float fx = gx + 2f + (float) ((gw - 4) * Math.min(1.0, Math.max(0.0, s.relMs / (double) tlMaxMs)));
+                if (s.oppHp != null) {
+                    float oy = gy + gh - 2.5f - (float) ((Math.min(maxHp, s.oppHp) / maxHp) * (gh - 5.0));
+                    if (prevOppX >= 0f) McTheme.drawSmoothLine(g, prevOppX, prevOppY, fx, oy, 0.42f, 0xFF52525B);
+                    prevOppX = fx;
+                    prevOppY = oy;
+                }
+                if (s.selfHp != null) {
+                    float sy = gy + gh - 2.5f - (float) ((Math.min(maxHp, s.selfHp) / maxHp) * (gh - 5.0));
+                    if (prevSelfX >= 0f) McTheme.drawSmoothLine(g, prevSelfX, prevSelfY, fx, sy, 0.55f, 0xFFFAFAFA);
+                    prevSelfX = fx;
+                    prevSelfY = sy;
+                }
+                if (idx == n - 1) break;
+                if (i + step >= n) i = n - 1 - step; // ensure exact final point is drawn
+            }
+        }
+
+        // Smooth anti-aliased circular key-point markers (exact Paper match)
+        if (wxF >= 0f) {
+            float wyF = gy + gh - 2.5f - (float) ((Math.min(maxHp, worstSelfHp) / maxHp) * (gh - 5.0));
+            McTheme.fillSmoothCircle(g, wxF, wyF, 1.7f, 0xFFE5192B);
+        }
+        if (bxF >= 0f) {
+            float byF = gy + gh - 2.5f - (float) ((Math.min(maxHp, bestOppHp) / maxHp) * (gh - 5.0));
+            McTheme.fillSmoothCircle(g, bxF, byF, 1.5f, 0xFFFAFAFA);
+        }
+
+        // Aligned timeline labels underneath
+        int axisY = gy + gh + 3;
+        drawScaledText(g, "0:00", gx, axisY, 0xFF52525B, false, 0.56f);
+        String endStr = fight.formattedDuration();
+        drawScaledText(g, endStr, gx + gw - sw(endStr, 0.56f), axisY, 0xFF52525B, false, 0.56f);
+        if (wxF >= 0f) {
+            String wLbl = String.format(Locale.ROOT, "%d:%02d · -%.1f HP", (worstMs / 1000) / 60, (worstMs / 1000) % 60, worstDrop);
+            int wlw = sw(wLbl, 0.58f);
+            int lx2 = Math.max(gx + 24, Math.min(gx + gw - wlw - 24, Math.round(wxF) - 4));
+            drawScaledText(g, wLbl, lx2, axisY, 0xFFD4D4D8, false, 0.58f);
+        }
+        if (bxF >= 0f) {
+            String bLbl = String.format(Locale.ROOT, "%d:%02d · +%.1f dealt", (bestMs / 1000) / 60, (bestMs / 1000) % 60, bestDrop);
+            int blw = sw(bLbl, 0.58f);
+            int lx2 = Math.max(gx + 24, Math.min(gx + gw - blw - 24, Math.round(bxF) - 4));
+            drawScaledText(g, bLbl, lx2, axisY, 0xFFA1A1AA, false, 0.58f);
+        }
+
+        // Click anywhere on timeline to seek replay
+        int tlClickX = mouseX;
+        int tlHitTop = Math.max(sheetY, gy);
+        int tlHitBot = Math.min(dockY, gy + gh);
+        if (tlHitBot > tlHitTop) {
+            hitBoxes.add(new HitBox(gx, tlHitTop, gw, tlHitBot - tlHitTop, () -> {
+                double frac = Math.max(0.0, Math.min(1.0, (tlClickX - gx) / (double) Math.max(1, gw)));
+                activeTab = ReviewTab.REPLAY;
+                pendingReplaySeekMs = frac * tlMaxMs;
+                updateWidgetVisibility();
+            }));
+        }
+        McTheme.drawHairlineH(g, innerX, y + tlH - 1, innerW, 0xFF1A1A1E);
+        y += tlH + 6;
+
+        // 3) Pure Monochrome 4-Stat Strip (compact)
+        String hitVal = McTheme.fmtPct0(fm.hitConfirmRatePct);
+        String tradeVal = fm.exchangesWon + "–" + fm.exchangesLost;
+        String kitLbl, kitVal;
+        if (mode == PvPMode.SPEARMACE || mode == PvPMode.MACE) {
+            if (fm.stunSlamAttempts > 0) {
+                kitLbl = "Stun slams";
+                kitVal = fm.stunSlamsLanded + "/" + fm.stunSlamAttempts;
+            } else {
+                kitLbl = "Smashes";
+                kitVal = String.valueOf(fm.maceSmashes);
+            }
+        } else if (mode == PvPMode.CART_HT || mode == PvPMode.CART_LT) {
+            kitLbl = "Carts";
+            kitVal = fm.tntCartsDetonated + "/" + fm.tntCartsPlaced;
+        } else if (mode == PvPMode.NETHPOT || mode == PvPMode.DIAPOT) {
+            kitLbl = "Strength";
+            kitVal = McTheme.fmtPct0(fm.strengthUptimePct);
+        } else if (mode == PvPMode.CRYSTAL) {
+            kitLbl = "Crystals";
+            kitVal = String.valueOf(fm.crystalsDetonated);
+        } else {
+            kitLbl = "W-tap";
+            kitVal = McTheme.fmtPct0(fm.sprintResetRatePct);
+        }
+        String dmgLbl = "Avg reach";
+        String dmgVal = fm.avgAttackDistance != null ? String.format(Locale.ROOT, "%.2fb", fm.avgAttackDistance) : "—";
+        boolean reliableOppDmg = fm.totalDamageDealt != null && fm.totalDamageTaken != null
+                && (fm.confirmedHits <= 3 || fm.totalDamageDealt >= 4.0);
+        if (reliableOppDmg) {
+            dmgLbl = "Damage edge";
+            dmgVal = String.format(Locale.ROOT, "%+.1f", fm.totalDamageDealt - fm.totalDamageTaken);
+        }
+        String[][] stats = {{hitVal, "Hit rate"}, {tradeVal, "Trades"}, {kitVal, kitLbl}, {dmgVal, dmgLbl}};
+        int statColW = innerW / 4;
+        for (int si = 0; si < 4; si++) {
+            int stx = innerX + si * statColW;
+            drawScaledText(g, McTheme.trimText(font, stats[si][0], Math.max(20, (int) ((statColW - 6) / 0.96f))),
+                    stx, y, 0xFFFAFAFA, false, 0.96f);
+            drawScaledText(g, stats[si][1], stx, y + 10, 0xFF6E6E77, false, 0.56f);
+        }
+        y += statH + 6;
+
+        // 4) Calm 2-Column Diagnosis (Worked | To fix) OR Pro Unlock
+        if (locked) {
+            ModConfig cfg = PvPReviewClient.getConfig();
+            boolean expired = cfg != null && cfg.isTrialExpired();
+            McTheme.drawCleanCard(g, innerX, y, innerW, diagH, 4, 0xFF111114, 0xFF202024);
+            drawScaledText(g, expired ? "Tempo Pro — Trial ended" : "Unlock AI coach & POV replays",
+                    innerX + 12, y + 10, 0xFFFAFAFA, false, 0.78f);
+            drawScaledText(g, expired ? buildTrialEndedLine(cfg) : "Match breakdowns, training routines, LT1/HT1 benchmarks & Pro capes ($4/mo).",
+                    innerX + 12, y + 23, 0xFFA1A1AA, false, 0.62f);
+            int btnY = y + 38;
+            if (!expired) {
+                drawStudioBtn(g, innerX + 12, btnY, 92, 16, trialLoading ? "Activating..." : "Start 3-day trial", 0.60f, mouseX, mouseY, true, () -> { if (!trialLoading) activateFreeTrial(); });
+                drawStudioBtn(g, innerX + 110, btnY, 82, 16, "Get Pro ($4/mo)", 0.60f, mouseX, mouseY, false, () -> openExternalUrl("https://pvptempo.com/#pricing"));
+            } else {
+                drawStudioBtn(g, innerX + 12, btnY, 92, 16, "Get Tempo Pro", 0.60f, mouseX, mouseY, true, () -> openExternalUrl("https://pvptempo.com/#pricing"));
+                drawStudioBtn(g, innerX + 110, btnY, 52, 16, "Sync", 0.60f, mouseX, mouseY, false, () -> {
+                    PvPReviewClient.getCoachService().refreshUsageAsync(PvPReviewClient.getConfig());
+                    TempoCosmeticsManager.refreshAsync(PvPReviewClient.getConfig());
+                });
+            }
+            y += diagH;
+        } else {
+            int leftX = innerX;
+            int rightX = innerX + wellW + splitGap;
+            bulletsY = y;
+            bulletsH = diagH;
+
+            drawScaledText(g, "Worked", leftX, y, 0xFF71717A, false, 0.58f);
+            drawScaledText(g, "To fix", rightX, y, 0xFF71717A, false, 0.58f);
+
+            int wellY = y + 10;
+            if (reviewLoading) {
+                int dots = (int) ((System.currentTimeMillis() / 350L) % 4);
+                drawScaledText(g, "Reviewing match" + ".".repeat(dots), leftX, wellY, 0xFF6E6E77, false, bodyScale);
+            } else {
+                for (String item : wellItems) {
+                    wellY = drawSelectableWrappedLines(g, item, leftX, wellY, wellWrapW, 0xFFA1A1AA, 1, bodyScale);
+                    wellY += 4;
+                }
+            }
+            int fixY = y + 10;
+            if (reviewLoading) {
+                drawScaledText(g, "Analyzing turning points...", rightX, fixY, 0xFF6E6E77, false, bodyScale);
+            } else {
+                if (!reviewError.isEmpty()) {
+                    fixY = drawSelectableWrappedLines(g, reviewError, rightX, fixY, fixWrapW, McTheme.STUDIO_ERROR, 2, bodyScale);
+                    fixY += 4;
+                }
+                for (String item : betterItems) {
+                    fixY = drawSelectableWrappedLines(g, item, rightX, fixY, fixWrapW, 0xFFE4E4E7, 2, bodyScale);
+                    fixY += 4;
+                }
+            }
+            y = Math.max(wellY, fixY) + 4;
+        }
+
+        // Expandable chat thread right above the dock when the user has chatted
+        if (showChatThread) {
+            McTheme.drawHairlineH(g, innerX, y, innerW, 0xFF1A1A1E);
+            y += 6;
+            for (int i = 0; i < activeMessages.size(); i++) {
+                CoachMessage msg = activeMessages.get(i);
+                boolean isUser = "user".equals(msg.role);
+                drawScaledText(g, isUser ? "You" : "Coach", innerX, y, 0xFF52525B, false, 0.58f);
+                y = drawSelectableWrappedLines(g, msg.text != null ? msg.text : "", innerX + 28, y,
+                        Math.max(48, (int) ((innerW - 32) / bodyScale)), isUser ? 0xFFA1A1AA : 0xFFD4D4D8, 100 + i, bodyScale);
+                y += 4;
+            }
+            if (chatLoading) {
+                int dots = (int) ((System.currentTimeMillis() / 350L) % 4);
+                drawScaledText(g, "Coach", innerX, y, 0xFF52525B, false, 0.58f);
+                drawScaledText(g, "Thinking" + ".".repeat(dots), innerX + 28, y, 0xFF71717A, false, bodyScale);
+            }
+        }
+        g.disableScissor();
+
+        if (bulletsMaxScroll > 0) {
+            drawScrollbar(g, sheetX + sheetW - 5, bodyTop, bodyH, bulletsScroll, bulletsMaxScroll);
+        }
+
+        // 5) Bottom Docked Coach Bar (#09090B clipped cleanly inside the rounded sheet + 1px physical hairline)
+        McTheme.fillRoundedRect(g, sheetX, dockY, sheetW, sheetY + sheetH - dockY, 5, 0xFF09090B);
+        g.fill(sheetX, dockY, sheetX + sheetW, Math.min(sheetY + sheetH - 5, dockY + 6), 0xFF09090B);
+        McTheme.drawHairlineH(g, sheetX, dockY, sheetW, 0xFF1A1A1E);
+        // Outer rounded sheet border drawn last so dock & body share one seamless anti-aliased frame
+        McTheme.drawRoundedBorder(g, sheetX, sheetY, sheetW, sheetH, 5, 0xFF1E1E22, 0xFF1E1E22, 0xFF1E1E22);
+
+        if (locked) {
+            drawScaledText(g, "Coach", innerX, dockY + 11, 0xFF52525B, false, 0.58f);
+            drawScaledText(g, "Start a 3-day free trial above to unlock interactive AI coaching.", innerX + 26, dockY + 11, 0xFF8E8E96, false, 0.60f);
+            chatMaxScroll = 0;
+            chatScroll = 0;
+            return;
+        }
+
+        int vsCount = PvPReviewClient.getStorage() != null
+                ? PvPReviewClient.getStorage().countMatchesVsOpponent(fight.opponentName) : 0;
+        boolean hasScout = vsCount >= 2 && fight.opponentName != null && !fight.opponentName.isBlank();
+
+        // Row 1 inside dock: Coach + 1-line note  |  Routine  vs HT1  Scout  Clear
+        int r1Y = dockY + 6;
+        int rightAct = innerX + innerW;
+        if (!activeMessages.isEmpty()) {
+            int cw = sw("Clear", 0.58f) + 4;
+            rightAct -= cw;
+            drawScaledLink(g, rightAct, r1Y - 1, cw, 10, "Clear", 0.58f, mouseX, mouseY, 0xFF52525B, McTheme.STUDIO_ERROR, () -> {
+                if (sessionChatMode && PvPReviewClient.getStorage() != null) PvPReviewClient.getStorage().clearSessionChat();
+                else { fight.coachMessages.clear(); PvPReviewClient.getStorage().save(fight); }
+                chatScroll = 0;
+            });
+            rightAct -= 8;
+        }
+        String[] qLbls = {hasScout ? "Scout" : "Session", "vs HT1", "Routine"};
+        Runnable[] qActs = {
+                hasScout ? () -> triggerOpponentScout(fight, vsCount) : () -> triggerSessionReport(fight),
+                () -> triggerTierBenchmark(fight),
+                () -> triggerTrainingRoutine(fight)
+        };
+        for (int qi = 0; qi < qLbls.length; qi++) {
+            int qw = sw(qLbls[qi], 0.58f) + 4;
+            rightAct -= qw;
+            drawScaledLink(g, rightAct, r1Y - 1, qw, 10, qLbls[qi], 0.58f, mouseX, mouseY, 0xFF71717A, McTheme.STUDIO_TEXT_BRIGHT, qActs[qi]);
+            rightAct -= 8;
+        }
+
+        drawScaledText(g, "Coach", innerX, r1Y, 0xFF52525B, false, 0.58f);
+        String coachLine = chatLoading ? "Thinking..."
+                : (worstDrop >= 4.0
+                ? String.format(Locale.ROOT, "Ask about %d:%02d (-%.1f HP) or next-tier gaps.", (worstMs / 1000) / 60, (worstMs / 1000) % 60, worstDrop)
+                : "Ask about this fight, tier gaps, or build a routine.");
+        int coachAvail = Math.max(40, (int) ((rightAct - (innerX + 26) - 6) / 0.60f));
+        drawScaledText(g, McTheme.trimText(font, coachLine, coachAvail), innerX + 26, r1Y, 0xFFD4D4D8, false, 0.60f);
+
+        // Row 2 inside dock: crisp anti-aliased rounded input + custom 0.62f text/placeholder + white Ask button
+        int inputY = r1Y + coachHdrH + 3;
+        boolean inFocused = coachInput != null && coachInput.isFocused();
+        McTheme.drawCleanCard(g, innerX, inputY, innerW, inputBoxH, 4, 0xFF111114,
+                inFocused ? 0xFF3F3F46 : 0xFF222227);
+        int askW = 26;
+        int askX = innerX + innerW - askW - 3;
+        int askY = inputY + 2;
+        int askH = inputBoxH - 4;
+        if (coachInput != null) {
+            coachInput.setPosition(innerX + 7, inputY + 5);
+            coachInput.setWidth(Math.max(48, innerW - askW - 16));
+            String val = coachInput.getValue();
+            int textX = innerX + 7;
+            int textY = inputY + Math.max(1, (inputBoxH - Math.round(8 * 0.62f)) / 2);
+            int maxTextW = Math.max(24, askX - textX - 6);
+            if (val == null || val.isEmpty()) {
+                String ph = worstDrop >= 4.0
+                        ? String.format(Locale.ROOT, "Ask coach about %d:%02d, tier gaps, or your routine...", (worstMs / 1000) / 60, (worstMs / 1000) % 60)
+                        : "Ask coach about this fight, tier gaps, or your routine...";
+                drawScaledText(g, McTheme.trimText(font, ph, (int) (maxTextW / 0.62f)), textX, textY, 0xFF52525B, false, 0.62f);
+                if (inFocused && ((System.currentTimeMillis() / 530L) % 2 == 0)) {
+                    McTheme.drawHairlineV(g, textX, inputY + 4, inputBoxH - 8, 0xFFFAFAFA);
+                }
+            } else {
+                String vis = val;
+                while (sw(vis, 0.62f) > maxTextW && vis.length() > 1) {
+                    vis = vis.substring(1);
+                }
+                drawScaledText(g, vis, textX, textY, 0xFFFAFAFA, false, 0.62f);
+                if (inFocused && ((System.currentTimeMillis() / 530L) % 2 == 0)) {
+                    int cxPos = Math.min(askX - 4, textX + sw(vis, 0.62f) + 1);
+                    McTheme.drawHairlineV(g, cxPos, inputY + 4, inputBoxH - 8, 0xFFFAFAFA);
+                }
+            }
+            hitBoxes.add(new HitBox(innerX, inputY, innerW - askW - 5, inputBoxH, () -> {
+                coachInput.setFocused(true);
+                this.setFocused(coachInput);
+            }));
+        }
+        drawStudioBtn(g, askX, askY, askW, askH, chatLoading ? "..." : "Ask", 0.60f, mouseX, mouseY, true, this::sendChatQuestion);
+
+        // Floating Copy button when text is selected
+        if (hasTextSelection() && !selectableLines.isEmpty()) {
+            int[] range = getNormalizedSelectionRange();
+            int firstIdx = Math.max(0, Math.min(selectableLines.size() - 1, range[0]));
+            SelectableLine anchorLine = selectableLines.get(firstIdx);
+            boolean flashed = System.currentTimeMillis() < copiedSelFlashMs;
+            String selCopyLbl = flashed ? "Copied" : "Copy";
+            int cw2 = McTheme.textWidth(font, selCopyLbl) + 12;
+            int cx2 = Math.min(this.width - cw2 - 12, Math.max(sheetX + 6, anchorLine.x()));
+            int cyBtn = Math.max(sheetY + 4, anchorLine.y() - 18);
+            drawMinimalButton(g, cx2, cyBtn, cw2, 15, selCopyLbl, mouseX, mouseY, true, McTheme.TEXT_WHITE, this::copySelectedText);
         }
     }
 
@@ -707,6 +1466,10 @@ public class PvPReviewScreen extends Screen {
 
     // ==================== TAB 1: OVERVIEW (SIMPLE BLUE/WHITE BULLETS + CHATBOT) ====================
     private void renderOverviewTab(GuiGraphics g, FightRecord fight, int mouseX, int mouseY) {
+        if (McTheme.isStudio() && contentW >= 360) {
+            renderStudioOverview(g, fight, mouseX, mouseY);
+            return;
+        }
         selectableLines.clear();
         if (!java.util.Objects.equals(lastSelectionMatchId, fight.id)) {
             lastSelectionMatchId = fight.id;
@@ -862,40 +1625,9 @@ public class PvPReviewScreen extends Screen {
                     });
                 });
 
-        // Tiny stat line right under the title + Chess.com-style Accuracy & Move Badges
-        com.pvpreview.tracker.MoveAnnotator.MatchSummary gradeSum = com.pvpreview.tracker.MoveAnnotator.summarize(fight);
-        int badgesRightX = x + w;
-        if (gradeSum.accuracyPct() > 0) {
-            int bx = badgesRightX;
-            int[][] badgePairs = {
-                {gradeSum.blunder(), com.pvpreview.tracker.MoveAnnotator.Grade.BLUNDER.color},
-                {gradeSum.mistake(), com.pvpreview.tracker.MoveAnnotator.Grade.MISTAKE.color},
-                {gradeSum.great(), com.pvpreview.tracker.MoveAnnotator.Grade.GREAT.color},
-                {gradeSum.brilliant(), com.pvpreview.tracker.MoveAnnotator.Grade.BRILLIANT.color},
-            };
-            String[] badgeGlyphs = {"??", "?", "!", "!!"};
-            for (int bi = 0; bi < badgePairs.length; bi++) {
-                int cnt = badgePairs[bi][0];
-                if (cnt <= 0) continue;
-                int col = badgePairs[bi][1];
-                String txt = badgeGlyphs[bi] + " " + cnt;
-                int tw = McTheme.textWidth(font, txt) + 6;
-                bx -= tw + 3;
-                g.fill(bx, y + 21, bx + tw, y + 32, (col & 0x00FFFFFF) | 0x26000000);
-                g.renderOutline(bx, y + 21, tw, 11, (col & 0x00FFFFFF) | 0x88000000);
-                McTheme.drawText(g, font, txt, bx + 3, y + 23, col, true);
-            }
-            String accTxt = gradeSum.accuracyPct() + "% Acc";
-            int accW = McTheme.textWidth(font, accTxt) + 8;
-            bx -= accW + 4;
-            int accCol = gradeSum.accuracyPct() >= 82 ? 0xFF26C2A3 : (gradeSum.accuracyPct() >= 65 ? McTheme.TEXT_WHITE : 0xFFE6912C);
-            g.fill(bx, y + 21, bx + accW, y + 32, 0xFF14141B);
-            g.renderOutline(bx, y + 21, accW, 11, (accCol & 0x00FFFFFF) | 0x77000000);
-            McTheme.drawText(g, font, accTxt, bx + 4, y + 23, accCol, true);
-            badgesRightX = bx - 8;
-        }
+        // Tiny stat line right under the title
         String quickLine = buildQuickStatLine(fight);
-        int maxQuickW = Math.max(40, badgesRightX - (x + 23));
+        int maxQuickW = Math.max(40, (x + w) - (x + 23));
         McTheme.drawText(g, font, McTheme.trimText(font, quickLine, maxQuickW), x + 23, y + 23, McTheme.TEXT_DIM, false);
 
         y += 38;
@@ -1094,7 +1826,7 @@ public class PvPReviewScreen extends Screen {
                 });
                 rightCtrlX -= 4;
             }
-            String pickLbl = focusT != null ? "Change" : "Choose Tech";
+            String pickLbl = focusT != null ? "Change" : "Choose Focus";
             int pickW = Math.max(52, McTheme.textWidth(font, pickLbl) + 14);
             rightCtrlX -= pickW;
             drawMinimalButton(g, rightCtrlX, y + 2, pickW, 16, pickLbl, mouseX, mouseY, focusT != null,
@@ -1352,26 +2084,73 @@ public class PvPReviewScreen extends Screen {
             drawScrollbar(g, this.width - 8, viewTop + 4, viewH - 8, bulletsScroll, bulletsMaxScroll);
         }
 
-        // Bottom footer bar
-        g.fill(contentX, footerY, this.width, this.height, (McTheme.isModern() || McTheme.isEssential()) ? McTheme.topBarBg() : 0xFF040405);
-        g.fill(contentX, footerY, this.width, footerY + 1, McTheme.divider());
-        int inW = Math.max(120, colW - 64);
-        boolean inFocused = coachInput != null && coachInput.isFocused();
-        if (McTheme.isEssential()) {
-            g.fill(colX, footerY + 11, colX + inW, footerY + 31, 0xFF141414);
-            g.renderOutline(colX, footerY + 11, inW, 20, inFocused ? McTheme.accent() : 0xFF333333);
-        } else if (McTheme.isModern()) {
-            McTheme.drawCleanCard(g, colX, footerY + 11, inW, 20, 0xCC0D0D0F, inFocused ? 0x44FFFFFF : 0x1EFFFFFF);
-        } else {
-            g.fill(colX, footerY + 11, colX + inW, footerY + 31, 0xFF0A0A0D);
-            g.renderOutline(colX, footerY + 11, inW, 20, inFocused ? 0xFF5A5A66 : 0xFF22222A);
+        // Always-visible elevated AI Coach Dock (pinned at bottom, no scrolling needed)
+        int dockBg = McTheme.isEssential() ? 0xFF111113 : (McTheme.isModern() ? 0xEE0B0D14 : 0xFF0A0A0F);
+        g.fill(contentX, footerY, this.width, this.height, dockBg);
+        g.fill(contentX, footerY, this.width, footerY + 1, 0x66E5192B);
+
+        // Row 1: AI Coach badge + always-visible 1-click actions (Routine, vs HT1/LT1, Session Report, Scout)
+        int row1Y = footerY + 6;
+        String coachTag = "AI COACH";
+        int tagW = sw(coachTag, 0.72f) + 10;
+        g.fill(colX, row1Y, colX + tagW, row1Y + 15, 0x33E5192B);
+        g.renderOutline(colX, row1Y, tagW, 15, 0x99E5192B);
+        drawScaledText(g, coachTag, colX + 5, row1Y + 4, McTheme.ACCENT_RED_BRIGHT, true, 0.72f);
+
+        int dockVsCount = PvPReviewClient.getStorage() != null
+                ? PvPReviewClient.getStorage().countMatchesVsOpponent(fight.opponentName)
+                : 0;
+        boolean dockHasScout = dockVsCount >= 2 && fight.opponentName != null && !fight.opponentName.isBlank();
+        List<String> dockLabels = new ArrayList<>();
+        List<Runnable> dockActions = new ArrayList<>();
+        dockLabels.add("Training Routine");
+        dockActions.add(() -> triggerTrainingRoutine(fight));
+        dockLabels.add("vs HT1/LT1");
+        dockActions.add(() -> triggerTierBenchmark(fight));
+        dockLabels.add("Session Report");
+        dockActions.add(() -> triggerSessionReport(fight));
+        if (dockHasScout) {
+            dockLabels.add("Scout " + fight.opponentName);
+            dockActions.add(() -> triggerOpponentScout(fight, dockVsCount));
         }
+
+        int pillX = colX + tagW + 7;
+        int pillRightLimit = colX + colW;
+        for (int i = 0; i < dockLabels.size(); i++) {
+            String lbl = dockLabels.get(i);
+            int pw = sw(lbl, 0.76f) + 14;
+            if (pillX + pw > pillRightLimit) break;
+            boolean hov = mouseX >= pillX && mouseX < pillX + pw && mouseY >= row1Y && mouseY < row1Y + 15;
+            int pBg = hov ? 0xFF231820 : (McTheme.isModern() ? 0xAA161A28 : 0xFF14141C);
+            int pBdr = hov ? McTheme.ACCENT_RED_BRIGHT : 0xFF2A2A36;
+            g.fill(pillX, row1Y, pillX + pw, row1Y + 15, pBg);
+            g.renderOutline(pillX, row1Y, pw, 15, pBdr);
+            drawScaledText(g, lbl, pillX + 7, row1Y + 4, hov ? McTheme.TEXT_WHITE : McTheme.TEXT_LIGHT, false, 0.76f);
+            final Runnable act = dockActions.get(i);
+            hitBoxes.add(new HitBox(pillX, row1Y, pw, 15, act));
+            pillX += pw + 5;
+        }
+
+        // Row 2: Visually prominent Chat Input + Ask Button
+        int row2Y = footerY + 26;
+        int inputH = 24;
+        int askW = 58;
+        int inW = Math.max(120, colW - askW - 8);
+        boolean inFocused = coachInput != null && coachInput.isFocused();
+        int inBg = McTheme.isEssential() ? 0xFF18181C : (McTheme.isModern() ? 0xE0131622 : 0xFF13131C);
+        int inBdr = inFocused ? McTheme.ACCENT_RED_BRIGHT : 0xFF323244;
+        g.fill(colX, row2Y, colX + inW, row2Y + inputH, inBg);
+        g.renderOutline(colX, row2Y, inW, inputH, inBdr);
+        // Accent bar + prompt chevron inside input so it stands out immediately
+        g.fill(colX, row2Y + 1, colX + 2, row2Y + inputH - 1, inFocused ? McTheme.ACCENT_RED_BRIGHT : 0xAAE5192B);
+        McTheme.drawText(g, font, "›", colX + 8, row2Y + 8, inFocused ? McTheme.ACCENT_RED_BRIGHT : McTheme.TEXT_MUTED, true);
+
         if (coachInput != null) {
-            coachInput.setPosition(colX + 8, footerY + 17);
-            coachInput.setWidth(Math.max(96, inW - 16));
+            coachInput.setPosition(colX + 18, row2Y + 8);
+            coachInput.setWidth(Math.max(96, inW - 24));
         }
         String askBtnLbl = chatLoading ? "..." : "Ask";
-        drawMinimalButton(g, colX + colW - 56, footerY + 11, 56, 20, askBtnLbl, mouseX, mouseY, true, McTheme.ACCENT_RED, this::sendChatQuestion);
+        drawMinimalButton(g, colX + colW - askW, row2Y, askW, inputH, askBtnLbl, mouseX, mouseY, true, McTheme.ACCENT_RED, this::sendChatQuestion);
     }
 
     private void autoRequestReviewIfNeeded() {
@@ -1504,6 +2283,60 @@ public class PvPReviewScreen extends Screen {
                         appendActiveCoachMessage(fight, new CoachMessage("system", reply != null ? reply.text() : "Could not scout opponent.", System.currentTimeMillis()));
                     } else {
                         PvPReviewClient.getStorage().saveScoutingReport(opp, vsCount, reply.text());
+                        appendActiveCoachMessage(fight, new CoachMessage("assistant", reply.text(), System.currentTimeMillis()));
+                    }
+                    scrollChatToBottom = true;
+                }));
+    }
+
+    private void triggerTrainingRoutine(FightRecord fight) {
+        if (chatLoading || PvPReviewClient.getStorage() == null || fight == null) return;
+        PvPMode mode = fight.mode != null ? fight.mode : PvPMode.DUEL;
+        String bench = com.pvpreview.tactics.TierEstimator.buildBenchmarkAndRoutineContext(
+                PvPReviewClient.getStorage().getAllMatches(), mode);
+        String session = PvPReviewClient.getStorage().buildSessionReportContext(15);
+        String ctx = (bench != null ? bench : "") + (session != null && !session.isBlank() ? "\n" + session : "");
+        if (ctx.isBlank()) {
+            appendActiveCoachMessage(fight, new CoachMessage("system", "Play at least 1 finished duel first.", System.currentTimeMillis()));
+            scrollChatToBottom = true;
+            return;
+        }
+        appendActiveCoachMessage(fight, new CoachMessage("user", "Personalized Training Routine (" + mode.getDisplayName() + ")", System.currentTimeMillis()));
+        chatLoading = true;
+        scrollChatToBottom = true;
+        PvPReviewClient.getCoachService().requestTrainingRoutine(PvPReviewClient.getConfig(), fight, ctx).whenComplete((reply, err) ->
+                Minecraft.getInstance().execute(() -> {
+                    chatLoading = false;
+                    if (err != null || reply == null || !reply.success()) {
+                        appendActiveCoachMessage(fight, new CoachMessage("system", reply != null ? reply.text() : "Could not build training routine.", System.currentTimeMillis()));
+                    } else {
+                        appendActiveCoachMessage(fight, new CoachMessage("assistant", reply.text(), System.currentTimeMillis()));
+                    }
+                    scrollChatToBottom = true;
+                }));
+    }
+
+    private void triggerTierBenchmark(FightRecord fight) {
+        if (chatLoading || PvPReviewClient.getStorage() == null || fight == null) return;
+        PvPMode mode = fight.mode != null ? fight.mode : PvPMode.DUEL;
+        String bench = com.pvpreview.tactics.TierEstimator.buildBenchmarkAndRoutineContext(
+                PvPReviewClient.getStorage().getAllMatches(), mode);
+        String session = PvPReviewClient.getStorage().buildSessionReportContext(15);
+        String ctx = (bench != null ? bench : "") + (session != null && !session.isBlank() ? "\n" + session : "");
+        if (ctx.isBlank()) {
+            appendActiveCoachMessage(fight, new CoachMessage("system", "Play at least 1 finished duel first.", System.currentTimeMillis()));
+            scrollChatToBottom = true;
+            return;
+        }
+        appendActiveCoachMessage(fight, new CoachMessage("user", "Compare my " + mode.getDisplayName() + " stats vs LT1/HT1", System.currentTimeMillis()));
+        chatLoading = true;
+        scrollChatToBottom = true;
+        PvPReviewClient.getCoachService().requestTierBenchmark(PvPReviewClient.getConfig(), fight, ctx).whenComplete((reply, err) ->
+                Minecraft.getInstance().execute(() -> {
+                    chatLoading = false;
+                    if (err != null || reply == null || !reply.success()) {
+                        appendActiveCoachMessage(fight, new CoachMessage("system", reply != null ? reply.text() : "Could not compare against HT1/LT1.", System.currentTimeMillis()));
+                    } else {
                         appendActiveCoachMessage(fight, new CoachMessage("assistant", reply.text(), System.currentTimeMillis()));
                     }
                     scrollChatToBottom = true;
@@ -1950,12 +2783,223 @@ public class PvPReviewScreen extends Screen {
         int y = viewY - dataScroll;
         int startY = y;
 
+        if (McTheme.isStudio()) {
+            // Minimal v2 Practice header + hairline-separated routine steps (exact 1:1 with Paper Minimal v2)
+            int studioW = Math.min(540, Math.max(240, contentW - 56));
+            int sx = contentX + (contentW - studioW) / 2;
+            int sViewY = contentY + 20;
+            g.disableScissor();
+            g.enableScissor(contentX + 2, contentY, this.width - 2, this.height - 8);
+            int sy0 = sViewY - dataScroll;
+            int sStartY = sy0;
+
+            PvPMode prefMode = (selectedMatch != null && selectedMatch.mode != null) ? selectedMatch.mode : null;
+            com.pvpreview.tactics.TrainingRoutineManager.TrainingRoutine routine =
+                    com.pvpreview.tactics.TrainingRoutineManager.getOrCreate(cfg, allMatches, prefMode);
+
+            // Top-right close button
+            drawTextLink(g, this.width - 24, 12, 16, 16, "×", mouseX, mouseY,
+                    McTheme.STUDIO_TEXT_MUTED, McTheme.STUDIO_TEXT_PRIMARY, this::onClose);
+
+            // Practice Header (compact)
+            drawScaledText(g, "Practice", sx, sy0, McTheme.STUDIO_TEXT_BRIGHT, false, 1.06f);
+            String subTxt = (routine != null && routine.modeName != null ? routine.modeName : "PvP");
+            if (routine != null && routine.tierPath != null && !routine.tierPath.isBlank()) {
+                subTxt += " · " + routine.tierPath.replace("→", "to").replace("->", "to");
+            }
+            if (routine != null && routine.steps != null && !routine.steps.isEmpty()) {
+                subTxt += " · " + routine.completedCount() + " of " + routine.steps.size() + " complete";
+            }
+            drawScaledText(g, subTxt, sx, sy0 + 13, McTheme.STUDIO_TEXT_MUTED, false, 0.66f);
+
+            int newBtnW = sw("New plan", 0.68f) + 12;
+            if (sy0 + 2 >= contentY && sy0 + 18 <= this.height - 8) {
+                drawMinimalButton(g, sx + studioW - newBtnW, sy0 + 2, newBtnW, 15, "New plan", mouseX, mouseY, false,
+                        McTheme.STUDIO_TEXT_SECONDARY, () -> com.pvpreview.tactics.TrainingRoutineManager.regenerate(cfg, allMatches, prefMode));
+            }
+            sy0 += 28;
+            g.fill(sx, sy0, sx + studioW, sy0 + 1, McTheme.STUDIO_BORDER);
+            sy0 += 8;
+
+            if (needsActivationPrompt()) {
+                boolean expired = cfg != null && cfg.isTrialExpired();
+                int cardH = 84;
+                McTheme.drawCleanCard(g, sx, sy0, studioW, cardH, McTheme.STUDIO_SURFACE, McTheme.STUDIO_BORDER);
+                drawScaledText(g, expired ? "Tempo Pro — Trial ended" : "Unlock live Practice Mode",
+                        sx + 14, sy0 + 12, McTheme.STUDIO_TEXT_BRIGHT, false, 0.90f);
+                drawScaledText(g, "Browse all drills below or unlock singleplayer live feedback + AI focus ($4/mo).",
+                        sx + 14, sy0 + 29, McTheme.STUDIO_TEXT_MUTED, false, 0.76f);
+                int btnY = sy0 + 52;
+                if (btnY >= contentY && btnY + 20 <= this.height - 8) {
+                    if (!expired) {
+                        int tw = 122;
+                        drawMinimalButton(g, sx + 14, btnY, tw, 20, trialLoading ? "Activating..." : "Start 3-day free trial",
+                                mouseX, mouseY, true, McTheme.TEXT_WHITE, () -> { if (!trialLoading) activateFreeTrial(); });
+                        drawMinimalButton(g, sx + 14 + tw + 8, btnY, 108, 20, "Get Pro ($4/mo)",
+                                mouseX, mouseY, false, McTheme.STUDIO_TEXT_PRIMARY, () -> openExternalUrl("https://pvptempo.com/#pricing"));
+                    } else {
+                        drawMinimalButton(g, sx + 14, btnY, 134, 20, "Get Tempo Pro ($4/mo)",
+                                mouseX, mouseY, true, McTheme.TEXT_WHITE, () -> openExternalUrl("https://pvptempo.com/#pricing"));
+                    }
+                }
+                sy0 += cardH + 14;
+            }
+
+            // Hairline-separated routine steps (clean, zero card boxes)
+            if (routine != null && routine.steps != null && !routine.steps.isEmpty()) {
+                int nextIdx = -1;
+                for (int si = 0; si < routine.steps.size(); si++) {
+                    if (!routine.steps.get(si).completed) { nextIdx = si; break; }
+                }
+                for (int si = 0; si < routine.steps.size(); si++) {
+                    com.pvpreview.tactics.TrainingRoutineManager.RoutineStep st = routine.steps.get(si);
+                    boolean isDone = st.completed;
+                    boolean isNext = (si == nextIdx);
+                    boolean isDrill = "DRILL".equals(st.type) && st.tacticId != null && !st.tacticId.isBlank();
+                    boolean isActiveDrill = isDrill && st.tacticId.equals(activeId);
+                    boolean showBar = !isDone && (isActiveDrill || isNext);
+                    int rowH = showBar ? 36 : 30;
+
+                    int rightReserve = 86;
+                    int maxTxtW = Math.max(80, studioW - rightReserve);
+                    int titleCol = isDone ? McTheme.STUDIO_TEXT_MUTED : (isActiveDrill || isNext ? McTheme.STUDIO_TEXT_BRIGHT : 0xFFD4D4D8);
+                    drawScaledText(g, McTheme.trimText(font, st.title, (int) (maxTxtW / 0.78f)), sx, sy0 + 5, titleCol, false, 0.78f);
+                    if (st.reason != null && !st.reason.isBlank()) {
+                        int subCol = isDone ? McTheme.STUDIO_TEXT_DIM : (isActiveDrill || isNext ? 0xFF8A8A93 : McTheme.STUDIO_TEXT_MUTED);
+                        drawScaledText(g, McTheme.trimText(font, st.reason, (int) (maxTxtW / 0.66f)), sx, sy0 + 15, subCol, false, 0.66f);
+                    }
+                    if (showBar) {
+                        int barW = Math.min(160, maxTxtW);
+                        g.fill(sx, sy0 + 27, sx + barW, sy0 + 29, 0xFF1E1E22);
+                        float pct = Math.min(1.0f, st.target > 0 ? (float) st.progress / st.target : 0f);
+                        int fillW = Math.max(4, Math.round(barW * pct));
+                        g.fill(sx, sy0 + 27, sx + fillW, sy0 + 29, McTheme.STUDIO_TEXT_PRIMARY);
+                    }
+
+                    // Right side: progress count + Done / Active / Start
+                    String pTxt = st.progress + "/" + st.target;
+                    int pW = sw(pTxt, 0.68f);
+                    int actW = 40;
+                    int actX = sx + studioW - actW;
+                    int actY = sy0 + 7;
+                    drawScaledText(g, pTxt, actX - pW - 10, sy0 + 11,
+                            isDone ? McTheme.STUDIO_TEXT_DIM : (isActiveDrill || isNext ? McTheme.STUDIO_TEXT_SECONDARY : McTheme.STUDIO_TEXT_DIM),
+                            false, 0.68f);
+
+                    if (isDone) {
+                        int dw = sw("Done", 0.70f);
+                        drawScaledText(g, "Done", sx + studioW - dw, sy0 + 11, McTheme.STUDIO_WIN, false, 0.70f);
+                    } else if (isDrill && !needsActivationPrompt() && actY >= contentY && actY + 15 <= this.height - 8) {
+                        final String tid = st.tacticId;
+                        drawMinimalButton(g, actX, actY, actW, 15,
+                                isActiveDrill ? "Active" : "Start", mouseX, mouseY, isActiveDrill,
+                                McTheme.TEXT_WHITE, () -> {
+                                    if (cfg != null) {
+                                        cfg.activeTrainingTactic = isActiveDrill ? "" : tid;
+                                        if (!isActiveDrill && Minecraft.getInstance().isLocalServer()) {
+                                            cfg.trackMobsForTesting = true;
+                                        }
+                                        cfg.save();
+                                        com.pvpreview.tactics.TacticCatalog.resetStreak();
+                                    }
+                                });
+                    } else {
+                        String tag = isDrill ? "Pro" : "Duels";
+                        int tw2 = sw(tag, 0.74f);
+                        drawScaledText(g, tag, sx + studioW - tw2, sy0 + 15, McTheme.STUDIO_TEXT_DIM, false, 0.74f);
+                    }
+
+                    g.fill(sx, sy0 + rowH - 1, sx + studioW, sy0 + rowH, 0xFF18181B);
+                    sy0 += rowH;
+                }
+                sy0 += 18;
+            }
+
+            // Quiet text-only category filter row
+            String[][] catTabs = {
+                    {"All", "All"},
+                    {"Sword", "Sword"},
+                    {"Shield", "Shield & Melee"},
+                    {"Mace", "Mace & SpearMace"},
+                    {"Cart", "Cart PvP"},
+                    {"Crystal", "Crystal & Anchor"}
+            };
+            int tabX = sx;
+            for (String[] ct : catTabs) {
+                String lbl = ct[0];
+                String catKey = ct[1];
+                int tw = sw(lbl, 0.78f);
+                boolean sel = catKey.equals(tacticsCategoryFilter);
+                if (sy0 >= contentY && sy0 + 14 <= this.height - 8) {
+                    drawTextLink(g, tabX - 2, sy0, tw + 4, 14, lbl, mouseX, mouseY,
+                            sel ? McTheme.STUDIO_TEXT_PRIMARY : 0xFF6E6E77, McTheme.STUDIO_TEXT_BRIGHT, () -> {
+                                tacticsCategoryFilter = catKey;
+                                dataScroll = 0;
+                            });
+                }
+                tabX += tw + 16;
+            }
+            sy0 += 24;
+
+            // Hairline-separated drill library below
+            for (com.pvpreview.tactics.TacticCatalog.Tactic t : com.pvpreview.tactics.TacticCatalog.ALL) {
+                if (!"All".equals(tacticsCategoryFilter) && !t.category().equals(tacticsCategoryFilter)) continue;
+                boolean isActive = t.id().equals(activeId);
+                boolean expanded = t.id().equals(expandedTacticId) || isActive;
+                String[] howLines = t.howTo() != null ? t.howTo().split("\n") : new String[0];
+                int rowH = expanded ? (38 + howLines.length * 12 + 10) : 34;
+                if (sy0 + rowH >= contentY && sy0 <= this.height) {
+                    drawScaledText(g, t.name(), sx, sy0 + 6, isActive ? McTheme.STUDIO_TEXT_BRIGHT : 0xFFD4D4D8, false, 0.86f);
+                    String subLine = t.goalHint() != null && !t.goalHint().isBlank() ? t.goalHint() : t.modes();
+                    drawScaledText(g, McTheme.trimText(font, subLine, (int) ((studioW - 90) / 0.74f)),
+                            sx, sy0 + 18, McTheme.STUDIO_TEXT_MUTED, false, 0.74f);
+                    if (!needsActivationPrompt() && sy0 + 8 >= contentY && sy0 + 25 <= this.height - 8) {
+                        final String tid = t.id();
+                        drawMinimalButton(g, sx + studioW - 48, sy0 + 8, 48, 17, isActive ? "Active" : "Practice",
+                                mouseX, mouseY, isActive, McTheme.TEXT_WHITE, () -> {
+                                    if (cfg != null) {
+                                        cfg.activeTrainingTactic = isActive ? "" : tid;
+                                        if (!isActive && Minecraft.getInstance().isLocalServer()) {
+                                            cfg.trackMobsForTesting = true;
+                                        }
+                                        cfg.save();
+                                        com.pvpreview.tactics.TacticCatalog.resetStreak();
+                                    }
+                                });
+                    }
+                    final String toggleId = t.id();
+                    if (sy0 >= contentY && sy0 + 28 <= this.height - 8) {
+                        hitBoxes.add(new HitBox(sx, sy0, studioW - 56, 28, () ->
+                                expandedTacticId = toggleId.equals(expandedTacticId) ? "" : toggleId));
+                    }
+                    if (expanded) {
+                        int stY = sy0 + 34;
+                        for (String step : howLines) {
+                            drawScaledText(g, McTheme.trimText(font, step, (int) ((studioW - 12) / 0.76f)),
+                                    sx + 8, stY, McTheme.STUDIO_TEXT_SECONDARY, false, 0.76f);
+                            stY += 12;
+                        }
+                    }
+                    g.fill(sx, sy0 + rowH - 1, sx + studioW, sy0 + rowH, 0xFF18181B);
+                }
+                sy0 += rowH;
+            }
+            g.disableScissor();
+            int totalH = (sy0 - sStartY) + 16;
+            dataMaxScroll = Math.max(0, totalH - (this.height - sViewY));
+            dataScroll = Math.max(0, Math.min(dataScroll, dataMaxScroll));
+            if (dataMaxScroll > 0) {
+                drawScrollbar(g, this.width - 7, sViewY, this.height - sViewY - 10, dataScroll, dataMaxScroll);
+            }
+            return;
+        }
+
         if (needsActivationPrompt()) {
             boolean expired = cfg != null && cfg.isTrialExpired();
             int cardH = 104;
             McTheme.drawInsetSlot(g, x, y, w, cardH, McTheme.cardBg());
             g.fill(x + 1, y + 1, x + 4, y + cardH - 1, McTheme.accent());
-            McTheme.drawText(g, font, expired ? "Tech & Practice Mode — Trial Ended" : "Tech & Practice Mode (Pro)",
+            McTheme.drawText(g, font, expired ? "Practice Mode — Trial Ended" : "Practice Mode (Pro)",
                     x + 14, y + 12, McTheme.TEXT_WHITE, true);
             String l1 = "Browse every PvP tech below, or unlock live singleplayer Practice Mode";
             String l2 = "and post-fight AI Fight Focus notes at pvptempo.com (auto-unlocks by username).";
@@ -2007,6 +3051,139 @@ public class PvPReviewScreen extends Screen {
                 }
             }
             y += hdrH + 8;
+        }
+
+        // ==================== PERSONALIZED TRAINING PATH (TOP OF PRACTICE TAB) ====================
+        PvPMode prefMode = (selectedMatch != null && selectedMatch.mode != null) ? selectedMatch.mode : null;
+        com.pvpreview.tactics.TrainingRoutineManager.TrainingRoutine routine =
+                com.pvpreview.tactics.TrainingRoutineManager.getOrCreate(cfg, allMatches, prefMode);
+        if (routine != null && routine.steps != null && !routine.steps.isEmpty()) {
+            int stepRowH = 40;
+            int pathHeaderH = 26;
+            int pathCardH = pathHeaderH + routine.steps.size() * stepRowH + 8;
+            if (y + pathCardH >= viewY && y <= this.height) {
+                McTheme.drawInsetSlot(g, x, y, w, pathCardH, 0xFF0E0E14);
+                g.fill(x + 1, y + 1, x + w - 1, y + 2, 0x88E5192B);
+
+                // Header row: title + tier path + progress pill + New Plan button
+                String pathTitle = "TRAINING PATH · " + (routine.modeName != null ? routine.modeName : "PvP");
+                McTheme.drawText(g, font, pathTitle, x + 12, y + 8, McTheme.TEXT_WHITE, true);
+                int tierX = x + 12 + McTheme.textWidth(font, pathTitle) + 8;
+                if (routine.tierPath != null && !routine.tierPath.isBlank()) {
+                    McTheme.drawText(g, font, routine.tierPath, tierX, y + 8, McTheme.ACCENT_RED_BRIGHT, false);
+                }
+
+                int doneCnt = routine.completedCount();
+                int totCnt = routine.steps.size();
+                String doneBadge = doneCnt + "/" + totCnt + " Done";
+                int dbW = McTheme.textWidth(font, doneBadge) + 10;
+                int newBtnW = 62;
+                int newBtnX = x + w - newBtnW - 8;
+                int dbX = newBtnX - dbW - 6;
+                int dbCol = routine.isAllDone() ? 0xFF4ADE80 : McTheme.TEXT_LIGHT;
+                g.fill(dbX, y + 6, dbX + dbW, y + 19, routine.isAllDone() ? 0x284ADE80 : 0xFF171722);
+                g.renderOutline(dbX, y + 6, dbW, 13, routine.isAllDone() ? 0x884ADE80 : 0xFF2C2C3A);
+                McTheme.drawText(g, font, doneBadge, dbX + 5, y + 9, dbCol, false);
+
+                if (y + 5 >= viewY && y + 21 <= this.height - 8) {
+                    drawMinimalButton(g, newBtnX, y + 5, newBtnW, 16, "New Plan", mouseX, mouseY, false,
+                            McTheme.TEXT_LIGHT, () -> com.pvpreview.tactics.TrainingRoutineManager.regenerate(cfg, allMatches, prefMode));
+                }
+
+                // Determine the first incomplete step ("next up")
+                int nextIdx = -1;
+                for (int si = 0; si < routine.steps.size(); si++) {
+                    if (!routine.steps.get(si).completed) {
+                        nextIdx = si;
+                        break;
+                    }
+                }
+
+                int sy = y + pathHeaderH;
+                for (int si = 0; si < routine.steps.size(); si++) {
+                    com.pvpreview.tactics.TrainingRoutineManager.RoutineStep st = routine.steps.get(si);
+                    boolean isDone = st.completed;
+                    boolean isNext = (si == nextIdx);
+                    boolean isDrill = "DRILL".equals(st.type) && st.tacticId != null && !st.tacticId.isBlank();
+                    boolean isActiveDrill = isDrill && st.tacticId.equals(activeId);
+
+                    int rowBg = isActiveDrill ? 0xFF191218 : (isNext ? 0xFF13131B : 0xFF0C0C11);
+                    g.fill(x + 8, sy, x + w - 8, sy + stepRowH - 4, rowBg);
+                    g.renderOutline(x + 8, sy, w - 16, stepRowH - 4,
+                            isDone ? 0x554ADE80 : (isNext || isActiveDrill ? 0x88E5192B : 0xFF20202A));
+
+                    // Step connector line between circles
+                    int cx = x + 22;
+                    int cy = sy + 18;
+                    if (si < routine.steps.size() - 1) {
+                        g.fill(cx, cy + 7, cx + 1, sy + stepRowH + 11, isDone ? 0x884ADE80 : 0xFF2A2A36);
+                    }
+                    // Step number / checkmark circle
+                    int nodeBg = isDone ? 0xFF1E3A2A : (isNext || isActiveDrill ? 0xFF3A1620 : 0xFF181822);
+                    int nodeBdr = isDone ? 0xFF4ADE80 : (isNext || isActiveDrill ? McTheme.ACCENT_RED_BRIGHT : 0xFF3A3A48);
+                    g.fill(cx - 7, cy - 7, cx + 8, cy + 8, nodeBg);
+                    g.renderOutline(cx - 7, cy - 7, 15, 15, nodeBdr);
+                    String nodeTxt = isDone ? "OK" : String.valueOf(si + 1);
+                    int ntw = McTheme.textWidth(font, nodeTxt);
+                    McTheme.drawText(g, font, nodeTxt, cx - ntw / 2 + 1, cy - 4, isDone ? 0xFF4ADE80 : McTheme.TEXT_WHITE, true);
+
+                    // Step title + reason
+                    int textX = x + 38;
+                    int rightReserve = 134;
+                    int maxTxtW = Math.max(80, w - 46 - rightReserve);
+                    McTheme.drawText(g, font, McTheme.trimText(font, st.title, maxTxtW), textX, sy + 6,
+                            isDone ? McTheme.TEXT_MUTED : McTheme.TEXT_WHITE, isNext && !isDone);
+                    if (st.reason != null && !st.reason.isBlank()) {
+                        drawScaledText(g, McTheme.trimText(font, st.reason, (int) (maxTxtW / 0.80f)),
+                                textX, sy + 18, McTheme.TEXT_DIM, false, 0.80f);
+                    }
+
+                    // Progress bar + numeric count (right side)
+                    int progW = 54;
+                    int progX = x + w - rightReserve;
+                    int progY = sy + 15;
+                    String pTxt = st.progress + "/" + st.target;
+                    drawScaledText(g, pTxt, progX, sy + 6, isDone ? 0xFF4ADE80 : McTheme.TEXT_LIGHT, false, 0.78f);
+                    g.fill(progX, progY + 3, progX + progW, progY + 8, 0xFF1C1C26);
+                    float pct = Math.min(1.0f, st.target > 0 ? (float) st.progress / st.target : 0f);
+                    int fillW = Math.round(progW * (isDone ? 1.0f : pct));
+                    if (fillW > 0) {
+                        g.fill(progX, progY + 3, progX + fillW, progY + 8, isDone ? 0xFF4ADE80 : McTheme.ACCENT_RED_BRIGHT);
+                    }
+
+                    // Action badge / Start button
+                    int actBtnW = 56;
+                    int actBtnX = x + w - actBtnW - 14;
+                    int actBtnY = sy + 10;
+                    if (isDone) {
+                        g.fill(actBtnX, actBtnY, actBtnX + actBtnW, actBtnY + 16, 0x224ADE80);
+                        g.renderOutline(actBtnX, actBtnY, actBtnW, 16, 0x774ADE80);
+                        int dw = McTheme.textWidth(font, "DONE");
+                        McTheme.drawText(g, font, "DONE", actBtnX + (actBtnW - dw) / 2, actBtnY + 4, 0xFF4ADE80, true);
+                    } else if (isDrill && !needsActivationPrompt() && actBtnY >= viewY && actBtnY + 16 <= this.height - 8) {
+                        final String tid = st.tacticId;
+                        drawMinimalButton(g, actBtnX, actBtnY, actBtnW, 16,
+                                isActiveDrill ? "Active" : "Start", mouseX, mouseY, isActiveDrill || isNext,
+                                isActiveDrill ? McTheme.ACCENT_RED_BRIGHT : McTheme.TEXT_WHITE, () -> {
+                                    if (cfg != null) {
+                                        cfg.activeTrainingTactic = isActiveDrill ? "" : tid;
+                                        if (!isActiveDrill && Minecraft.getInstance().isLocalServer()) {
+                                            cfg.trackMobsForTesting = true;
+                                        }
+                                        cfg.save();
+                                        com.pvpreview.tactics.TacticCatalog.resetStreak();
+                                    }
+                                });
+                    } else {
+                        String tag = isDrill ? "Pro" : "In Duels";
+                        int tw2 = McTheme.textWidth(font, tag);
+                        McTheme.drawText(g, font, tag, actBtnX + (actBtnW - tw2) / 2, actBtnY + 4, McTheme.TEXT_DIM, false);
+                    }
+
+                    sy += stepRowH;
+                }
+            }
+            y += pathCardH + 10;
         }
 
         // Category Filter Tabs
@@ -2152,6 +3329,8 @@ public class PvPReviewScreen extends Screen {
         g.enableScissor(contentX + 2, viewY, this.width - 2, this.height - 8);
         int startY = viewY - dataScroll;
         int endY = switch (dataSection) {
+            case KEY -> renderKeyStatsData(g, selectedMatch, x, startY, w, mouseX, mouseY);
+            case PROGRESS -> renderMechanicProgressData(g, selectedMatch, x, startY, w);
             case COMBAT -> renderCombatData(g, selectedMatch, x, startY, w);
             case MOVEMENT -> renderMovementData(g, selectedMatch, x, startY, w);
             case ITEMS -> renderItemsData(g, selectedMatch, x, startY, w);
@@ -2168,6 +3347,196 @@ public class PvPReviewScreen extends Screen {
         if (dataMaxScroll > 0) {
             drawScrollbar(g, this.width - 8, viewY, viewH, dataScroll, dataMaxScroll);
         }
+    }
+
+    /**
+     * Focused default view in Data tab: shows only the 4-5 stats that actually matter for this mode
+     * so new players aren't overwhelmed by 40 raw metrics. Full breakdowns live in Combat/Movement/Items.
+     */
+    private int renderKeyStatsData(GuiGraphics g, FightRecord fight, int x, int y, int w, int mouseX, int mouseY) {
+        if (fight == null) return y;
+        FightMetrics m = fight.metrics != null ? fight.metrics : new FightMetrics();
+        PvPMode mode = fight.mode != null ? fight.mode : PvPMode.DUEL;
+
+        List<String[]> keyRows = new ArrayList<>();
+        // Always include the core trade outcome
+        keyRows.add(new String[]{"Trades (W / L)", m.exchangesWon + " - " + m.exchangesLost + (m.firstHitAdvantagePct != null ? "  (" + McTheme.fmtPct0(m.firstHitAdvantagePct) + " first hit)" : "")});
+        boolean reliableDmg = m.totalDamageDealt != null && m.totalDamageTaken != null
+                && (m.confirmedHits <= 3 || m.totalDamageDealt >= 4.0);
+        if (reliableDmg) {
+            keyRows.add(new String[]{"Damage edge", String.format(Locale.ROOT, "%+.1f HP  (%.1f dealt / %.1f taken)",
+                    m.totalDamageDealt - m.totalDamageTaken, m.totalDamageDealt, m.totalDamageTaken)});
+        }
+
+        if (mode == PvPMode.SPEARMACE || mode == PvPMode.MACE) {
+            if (m.stunSlamAttempts > 0) {
+                double pct = (m.stunSlamsLanded * 100.0) / m.stunSlamAttempts;
+                keyRows.add(new String[]{"Stun slam consistency", String.format(Locale.ROOT, "%d/%d (%.0f%%)", m.stunSlamsLanded, m.stunSlamAttempts, pct)});
+            } else {
+                keyRows.add(new String[]{"Mace smashes landed", m.maceSmashConfirmed + " / " + m.maceSmashes});
+            }
+            if (m.avgAxeToMaceSwapMs != null) {
+                keyRows.add(new String[]{"Axe-to-mace swap", McTheme.fmtMs(m.avgAxeToMaceSwapMs)});
+            }
+            keyRows.add(new String[]{"Hit rate", McTheme.fmtPct0(m.hitConfirmRatePct)});
+        } else if (mode == PvPMode.NETHPOT || mode == PvPMode.DIAPOT) {
+            keyRows.add(new String[]{"Strength uptime", McTheme.fmtPct0(m.strengthUptimePct)});
+            keyRows.add(new String[]{"Speed uptime", McTheme.fmtPct0(m.speedUptimePct)});
+            keyRows.add(new String[]{"Pots punished mid-throw", String.valueOf(m.hitsTakenDuringPot)});
+            keyRows.add(new String[]{"Hit rate", McTheme.fmtPct0(m.hitConfirmRatePct)});
+        } else if (mode == PvPMode.CART_HT || mode == PvPMode.CART_LT) {
+            keyRows.add(new String[]{"Carts detonated", m.tntCartsDetonated + " / " + m.tntCartsPlaced});
+            if (m.avgCartToBowMs != null) keyRows.add(new String[]{"Cart-to-bow speed", McTheme.fmtMs(m.avgCartToBowMs)});
+            if (m.unignitedCarts > 0) keyRows.add(new String[]{"Unignited carts", String.valueOf(m.unignitedCarts)});
+        } else if (mode == PvPMode.CRYSTAL) {
+            keyRows.add(new String[]{"Crystals popped", String.valueOf(m.crystalsDetonated)});
+            if (m.avgCrystalToPopMs != null) keyRows.add(new String[]{"Crystal-to-pop speed", McTheme.fmtMs(m.avgCrystalToPopMs)});
+            if (m.avgTotemRestockMs != null) keyRows.add(new String[]{"Totem restock speed", McTheme.fmtMs(m.avgTotemRestockMs)});
+        } else if (mode == PvPMode.AXE || mode == PvPMode.SMP) {
+            keyRows.add(new String[]{"Shield breaks dealt / taken", m.shieldDisablesDealt + " / " + m.shieldDisablesTaken});
+            if (m.wastedShieldDisables > 0) keyRows.add(new String[]{"Wasted shield breaks", String.valueOf(m.wastedShieldDisables)});
+            keyRows.add(new String[]{"Crits", m.critHits + " (" + McTheme.fmtPct0(m.critRatePct) + ")"});
+        } else {
+            keyRows.add(new String[]{"Hit rate", McTheme.fmtPct0(m.hitConfirmRatePct)});
+            keyRows.add(new String[]{"W-tap sprint resets", m.sprintResetHits + " (" + McTheme.fmtPct0(m.sprintResetRatePct) + ")"});
+            keyRows.add(new String[]{"Best combo", String.valueOf(m.longestComboDealt)});
+        }
+
+        y = drawSectionBox(g, x, y, w, mode.getDisplayName() + " — Key Stats", McTheme.TEXT_WHITE,
+                keyRows.toArray(new String[0][])) + 8;
+
+        // Quick 2-button footer pointing to Progress over time & full Combat stats
+        int btnW = Math.min(148, (w - 8) / 2);
+        drawMinimalButton(g, x, y, btnW, 18, "View Mechanic Progress ›", mouseX, mouseY, false, McTheme.TEXT_LIGHT, () -> {
+            dataSection = ReviewTab.DataSection.PROGRESS;
+            dataScroll = 0;
+        });
+        drawMinimalButton(g, x + btnW + 8, y, btnW, 18, "All Detailed Stats ›", mouseX, mouseY, false, McTheme.TEXT_MUTED, () -> {
+            dataSection = ReviewTab.DataSection.COMBAT;
+            dataScroll = 0;
+        });
+        return y + 28;
+    }
+
+    /**
+     * Tracks consistency and progress for key mechanics over time (last up to 15 matches in the current mode),
+     * showing early vs recent averages, trend delta, and per-match mini bar sparkline.
+     */
+    private int renderMechanicProgressData(GuiGraphics g, FightRecord fight, int x, int y, int w) {
+        PvPMode mode = (fight != null && fight.mode != null) ? fight.mode : PvPMode.DUEL;
+        var storage = PvPReviewClient.getStorage();
+        if (storage == null) return y;
+
+        List<FightRecord> modeMatches = new ArrayList<>();
+        for (FightRecord r : storage.getAllMatches()) {
+            if (r == null || r.metrics == null || r.mode != mode) continue;
+            modeMatches.add(r);
+            if (modeMatches.size() >= 15) break;
+        }
+        // Chronological order (oldest -> newest) for trend sparklines
+        java.util.Collections.reverse(modeMatches);
+
+        if (modeMatches.size() < 2) {
+            McTheme.drawInsetSlot(g, x, y, w, 44, McTheme.cardBg());
+            McTheme.drawText(g, font, "Mechanic Progress — " + mode.getDisplayName(), x + 10, y + 8, McTheme.TEXT_WHITE, true);
+            drawScaledText(g, "Play at least 2 " + mode.getDisplayName() + " matches to see consistency trends over time.",
+                    x + 10, y + 22, McTheme.TEXT_MUTED, false, 0.78f);
+            return y + 52;
+        }
+
+        drawScaledText(g, mode.getDisplayName() + " Progress  ·  Last " + modeMatches.size() + " matches",
+                x + 2, y, McTheme.TEXT_WHITE, false, 0.86f);
+        y += 16;
+
+        // Core mechanic tracks tailored to the mode
+        if (mode == PvPMode.SPEARMACE || mode == PvPMode.MACE) {
+            y = drawMechanicTrendCard(g, x, y, w, "Stun slam consistency", "%", true, modeMatches,
+                    fm -> fm.stunSlamAttempts > 0 ? (fm.stunSlamsLanded * 100.0) / fm.stunSlamAttempts : null, 100.0);
+            y = drawMechanicTrendCard(g, x, y, w, "Axe-to-mace swap speed", "ms", false, modeMatches,
+                    fm -> fm.avgAxeToMaceSwapMs, 400.0);
+        } else if (mode == PvPMode.NETHPOT || mode == PvPMode.DIAPOT) {
+            y = drawMechanicTrendCard(g, x, y, w, "Strength uptime", "%", true, modeMatches,
+                    fm -> fm.strengthUptimePct, 100.0);
+            y = drawMechanicTrendCard(g, x, y, w, "Speed uptime", "%", true, modeMatches,
+                    fm -> fm.speedUptimePct, 100.0);
+        } else if (mode == PvPMode.CART_HT || mode == PvPMode.CART_LT) {
+            y = drawMechanicTrendCard(g, x, y, w, "Cart detonation rate", "%", true, modeMatches,
+                    fm -> fm.tntCartsPlaced > 0 ? (fm.tntCartsDetonated * 100.0) / fm.tntCartsPlaced : null, 100.0);
+            y = drawMechanicTrendCard(g, x, y, w, "Cart-to-bow speed", "ms", false, modeMatches,
+                    fm -> fm.avgCartToBowMs, 700.0);
+        } else if (mode == PvPMode.CRYSTAL) {
+            y = drawMechanicTrendCard(g, x, y, w, "Crystal-to-pop speed", "ms", false, modeMatches,
+                    fm -> fm.avgCrystalToPopMs, 600.0);
+            y = drawMechanicTrendCard(g, x, y, w, "Totem restock speed", "ms", false, modeMatches,
+                    fm -> fm.avgTotemRestockMs, 900.0);
+        }
+
+        // Universal melee consistency metrics
+        y = drawMechanicTrendCard(g, x, y, w, "First-hit advantage", "%", true, modeMatches,
+                fm -> fm.firstHitAdvantagePct, 100.0);
+        if (mode != PvPMode.AXE && mode != PvPMode.SMP && mode != PvPMode.CRYSTAL && mode != PvPMode.CREEPER) {
+            y = drawMechanicTrendCard(g, x, y, w, "Hit rate", "%", true, modeMatches,
+                    fm -> fm.hitConfirmRatePct, 100.0);
+        }
+        y = drawMechanicTrendCard(g, x, y, w, "W-tap sprint resets", "%", true, modeMatches,
+                fm -> fm.sprintResetRatePct, 100.0);
+        return y;
+    }
+
+    private int drawMechanicTrendCard(GuiGraphics g, int x, int y, int w, String label, String unit,
+                                      boolean higherIsBetter, List<FightRecord> matches,
+                                      java.util.function.Function<FightMetrics, Double> extractor, double barMax) {
+        List<Double> vals = new ArrayList<>();
+        for (FightRecord r : matches) {
+            Double v = extractor.apply(r.metrics);
+            if (v != null && Double.isFinite(v)) vals.add(v);
+        }
+        if (vals.isEmpty()) return y;
+
+        double firstAvg, recentAvg;
+        if (vals.size() == 1) {
+            firstAvg = recentAvg = vals.get(0);
+        } else {
+            int split = Math.max(1, vals.size() / 2);
+            double s1 = 0, s2 = 0;
+            for (int i = 0; i < split; i++) s1 += vals.get(i);
+            for (int i = split; i < vals.size(); i++) s2 += vals.get(i);
+            firstAvg = s1 / split;
+            recentAvg = s2 / (vals.size() - split);
+        }
+        double delta = recentAvg - firstAvg;
+        boolean improving = higherIsBetter ? (delta > 0.5) : (delta < -0.5);
+        boolean declining = higherIsBetter ? (delta < -0.5) : (delta > 0.5);
+        int deltaCol = improving ? 0xFF4ADE80 : (declining ? 0xFFF87171 : McTheme.TEXT_MUTED);
+        String fmtRecent = String.format(Locale.ROOT, "%.0f%s", recentAvg, unit);
+        String fmtDelta = vals.size() >= 2
+                ? String.format(Locale.ROOT, "%+.0f%s vs earlier", delta, unit)
+                : "1 match";
+
+        int cardH = 44;
+        McTheme.drawInsetSlot(g, x, y, w, cardH, McTheme.cardBg());
+        drawScaledText(g, label, x + 10, y + 7, McTheme.TEXT_WHITE, false, 0.80f);
+        drawScaledText(g, fmtRecent, x + w - sw(fmtRecent, 0.84f) - 10, y + 6, McTheme.TEXT_WHITE, false, 0.84f);
+        drawScaledText(g, fmtDelta, x + 10, y + 19, deltaCol, false, 0.70f);
+
+        // Mini sparkline bars showing match-by-match consistency
+        int chartX = x + 10;
+        int chartW = w - 20;
+        int chartY = y + 30;
+        int chartH = 9;
+        int n = vals.size();
+        int barGap = 2;
+        int bw = Math.max(4, Math.min(18, (chartW - barGap * Math.max(0, n - 1)) / Math.max(1, n)));
+        double scaleMax = barMax;
+        for (double v : vals) if (v > scaleMax) scaleMax = v;
+        for (int i = 0; i < n; i++) {
+            double frac = Math.max(0.12, Math.min(1.0, vals.get(i) / Math.max(1.0, scaleMax)));
+            int bh = Math.max(2, (int) Math.round(chartH * frac));
+            int bx = chartX + i * (bw + barGap);
+            int barCol = (i == n - 1) ? McTheme.TEXT_WHITE : (improving ? 0x884ADE80 : 0x55A1A1AA);
+            g.fill(bx, chartY + chartH - bh, bx + bw, chartY + chartH, barCol);
+        }
+        return y + cardH + 6;
     }
 
     private record H2HStats(int total, int wins, int losses, Double avgHitRate, Double avgDmgDealt, Double avgDmgTaken, String form) {}
@@ -2434,18 +3803,7 @@ public class PvPReviewScreen extends Screen {
             String detail = ev.detail != null ? ev.detail : "";
             if (ev.distance != null) detail += String.format(Locale.ROOT, " (%.2fb)", ev.distance);
             int dx = x + 158;
-            com.pvpreview.tracker.MoveAnnotator.Grade grade = com.pvpreview.tracker.MoveAnnotator.annotateEvent(fight, ev);
-            int badgeReserve = 0;
-            if (grade != null) {
-                String gTxt = grade.glyph + " " + grade.label;
-                int gw = McTheme.textWidth(font, gTxt) + 8;
-                int gx = x + w - gw - 4;
-                g.fill(gx, y + 2, gx + gw, y + 13, (grade.color & 0x00FFFFFF) | 0x2B000000);
-                g.renderOutline(gx, y + 2, gw, 11, (grade.color & 0x00FFFFFF) | 0x99000000);
-                McTheme.drawText(g, font, gTxt, gx + 4, y + 4, grade.color, true);
-                badgeReserve = gw + 10;
-            }
-            McTheme.drawText(g, font, McTheme.trimText(font, detail, Math.max(40, x + w - 6 - dx - badgeReserve)), dx, y + 3, McTheme.TEXT_LIGHT, false);
+            McTheme.drawText(g, font, McTheme.trimText(font, detail, Math.max(40, x + w - 6 - dx)), dx, y + 3, McTheme.TEXT_LIGHT, false);
             y += 16;
             shown++;
         }
@@ -2794,12 +4152,17 @@ public class PvPReviewScreen extends Screen {
     }
 
     private void renderHpGraph(GuiGraphics g, List<HpSample> samples, int x, int y, int w, int h) {
-        g.fill(x, y, x + w, y + 1, 0x22FFFFFF);
-        g.fill(x, y + h / 2, x + w, y + h / 2 + 1, 0x16FFFFFF);
-        g.fill(x, y + h - 1, x + w, y + h, 0x22FFFFFF);
+        if (McTheme.isStudio()) {
+            g.fill(x, y + h / 2, x + w, y + h / 2 + 1, 0xFF18181B);
+        } else {
+            g.fill(x, y, x + w, y + 1, 0x22FFFFFF);
+            g.fill(x, y + h / 2, x + w, y + h / 2 + 1, 0x16FFFFFF);
+            g.fill(x, y + h - 1, x + w, y + h, 0x22FFFFFF);
+        }
 
         if (samples == null || samples.size() < 2) {
-            g.drawCenteredString(font, "Not enough health data", x + w / 2, y + h / 2 - 4, McTheme.TEXT_DIM);
+            drawScaledText(g, "Not enough health data", x + (w - sw("Not enough health data", 0.76f)) / 2,
+                    y + h / 2 - 4, McTheme.isStudio() ? McTheme.STUDIO_TEXT_DIM : McTheme.TEXT_DIM, false, 0.76f);
             return;
         }
 
@@ -2809,6 +4172,8 @@ public class PvPReviewScreen extends Screen {
             if (s.oppHp != null && s.oppHp > maxHp) maxHp = s.oppHp;
         }
 
+        int oppCol = McTheme.isStudio() ? McTheme.STUDIO_TEXT_DIM : McTheme.TEXT_MUTED;
+        int selfCol = McTheme.isStudio() ? McTheme.STUDIO_TEXT_BRIGHT : McTheme.TEXT_WHITE;
         int n = samples.size();
         for (int i = 0; i < n - 1; i++) {
             HpSample a = samples.get(i);
@@ -2819,12 +4184,12 @@ public class PvPReviewScreen extends Screen {
             if (a.oppHp != null && b.oppHp != null) {
                 int oy0 = y + h - 2 - (int) Math.round((Math.min(maxHp, a.oppHp) / maxHp) * (h - 4));
                 int oy1 = y + h - 2 - (int) Math.round((Math.min(maxHp, b.oppHp) / maxHp) * (h - 4));
-                McTheme.drawLine(g, x0, oy0, x1, oy1, McTheme.TEXT_MUTED);
+                McTheme.drawLine(g, x0, oy0, x1, oy1, oppCol);
             }
             if (a.selfHp != null && b.selfHp != null) {
                 int sy0 = y + h - 2 - (int) Math.round((Math.min(maxHp, a.selfHp) / maxHp) * (h - 4));
                 int sy1 = y + h - 2 - (int) Math.round((Math.min(maxHp, b.selfHp) / maxHp) * (h - 4));
-                McTheme.drawLine(g, x0, sy0, x1, sy1, McTheme.TEXT_WHITE);
+                McTheme.drawLine(g, x0, sy0, x1, sy1, selfCol);
             }
         }
     }
@@ -3081,7 +4446,7 @@ public class PvPReviewScreen extends Screen {
                         rebindingKey = (rebindingKey == clipKey) ? null : clipKey);
         curY += 6;
 
-        // 4) APPEARANCE (Default | Modern | Minimal)
+        // 4) APPEARANCE (Default | Modern | Minimal | Studio)
         curY = drawSettingsSectionHeader(g, innerX, curY, "APPEARANCE");
         if (curY + 38 >= bodyTop && curY <= bodyBot) {
             drawSettingsRowText(g, innerX, curY, innerW, "Theme", "Choose the menu look & feel");
@@ -3090,20 +4455,25 @@ public class PvPReviewScreen extends Screen {
         if (segY >= bodyTop && segY + 18 <= bodyBot) {
             McTheme.drawInsetSlot(g, innerX, segY - 1, innerW, 20, McTheme.cardBg());
             int sGap = 3;
-            int sW = (innerW - 4 - sGap * 2) / 3;
+            int sW = (innerW - 4 - sGap * 3) / 4;
             int sx = innerX + 2;
             drawMinimalButton(g, sx, segY + 1, sW, 16, "Default", mouseX, mouseY, McTheme.isMinecraft(), McTheme.TEXT_WHITE, () -> {
                 cfg.uiTheme = "MINECRAFT";
                 McTheme.setStyle(cfg.uiTheme);
                 cfg.save();
             });
-            drawMinimalButton(g, sx + sW + sGap, segY + 1, sW, 16, "Modern", mouseX, mouseY, McTheme.isModern(), McTheme.TEXT_WHITE, () -> {
+            drawMinimalButton(g, sx + (sW + sGap), segY + 1, sW, 16, "Modern", mouseX, mouseY, McTheme.isModern(), McTheme.TEXT_WHITE, () -> {
                 cfg.uiTheme = "MODERN";
                 McTheme.setStyle(cfg.uiTheme);
                 cfg.save();
             });
-            drawMinimalButton(g, sx + (sW + sGap) * 2, segY + 1, innerW - 4 - (sW + sGap) * 2, 16, "Minimal", mouseX, mouseY, McTheme.isEssential(), McTheme.TEXT_WHITE, () -> {
+            drawMinimalButton(g, sx + (sW + sGap) * 2, segY + 1, sW, 16, "Minimal", mouseX, mouseY, McTheme.isEssential(), McTheme.TEXT_WHITE, () -> {
                 cfg.uiTheme = "ESSENTIAL";
+                McTheme.setStyle(cfg.uiTheme);
+                cfg.save();
+            });
+            drawMinimalButton(g, sx + (sW + sGap) * 3, segY + 1, innerW - 4 - (sW + sGap) * 3, 16, "Studio", mouseX, mouseY, McTheme.isStudio(), McTheme.TEXT_WHITE, () -> {
+                cfg.uiTheme = "STUDIO";
                 McTheme.setStyle(cfg.uiTheme);
                 cfg.save();
             });
@@ -4382,6 +5752,28 @@ public class PvPReviewScreen extends Screen {
         return Math.round(McTheme.textWidth(font, text) * scale);
     }
 
+    private void drawScaledLink(GuiGraphics g, int x, int y, int w, int h, String label, float scale,
+                                int mouseX, int mouseY, int color, int hoverColor, Runnable onClick) {
+        boolean hovered = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
+        int tw = sw(label, scale);
+        int th = Math.round(8 * scale);
+        drawScaledText(g, label, x + (w - tw) / 2, y + Math.max(0, (h - th) / 2), hovered ? hoverColor : color, false, scale);
+        hitBoxes.add(new HitBox(x, y, w, h, onClick));
+    }
+
+    private void drawStudioBtn(GuiGraphics g, int x, int y, int w, int h, String label, float scale,
+                               int mouseX, int mouseY, boolean primary, Runnable onClick) {
+        boolean hovered = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
+        int bg = primary ? (hovered ? 0xFFFFFFFF : 0xFFEDEDEF) : (hovered ? 0xFF202024 : 0xFF151518);
+        int border = primary ? (hovered ? 0xFFFFFFFF : 0xFFEDEDEF) : (hovered ? 0xFF3A3A42 : 0xFF26262B);
+        McTheme.drawCleanCard(g, x, y, w, h, bg, border);
+        int fg = primary ? 0xFF09090B : (hovered ? 0xFFFAFAFA : 0xFFE4E4E7);
+        int tw = sw(label, scale);
+        int th = Math.round(8 * scale);
+        drawScaledText(g, label, x + (w - tw) / 2, y + Math.max(0, (h - th) / 2), fg, false, scale);
+        hitBoxes.add(new HitBox(x, y, w, h, onClick));
+    }
+
     private void drawTextLink(GuiGraphics g, int x, int y, int w, int h, String label,
                               int mouseX, int mouseY, int color, int hoverColor, Runnable onClick) {
         boolean hovered = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
@@ -4394,7 +5786,18 @@ public class PvPReviewScreen extends Screen {
                                    int mouseX, int mouseY, boolean active, int accent, Runnable onClick) {
         boolean hovered = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
         boolean defaultAccent = (accent == McTheme.TEXT_WHITE || accent == 0xFFFFFFFF);
-        if (McTheme.isEssential()) {
+        if (McTheme.isStudio()) {
+            int bg = active
+                    ? (hovered ? 0xFFFFFFFF : McTheme.STUDIO_TEXT_PRIMARY)
+                    : (hovered ? 0xFF202024 : 0xFF18181B);
+            int border = active
+                    ? (hovered ? 0xFFFFFFFF : McTheme.STUDIO_TEXT_PRIMARY)
+                    : (hovered ? 0xFF3F3F46 : McTheme.STUDIO_BORDER_STRONG);
+            McTheme.drawCleanCard(g, x, y, w, h, bg, border);
+            int textCol = active ? McTheme.STUDIO_BG : (hovered ? McTheme.STUDIO_TEXT_BRIGHT : 0xFFE4E4E7);
+            String trimmed = McTheme.trimText(font, label, Math.max(8, (int) ((w - 6) / UI_FONT)));
+            drawScaledText(g, trimmed, x + (w - sw(trimmed, UI_FONT)) / 2, y + (h - 6) / 2, textCol, false, UI_FONT);
+        } else if (McTheme.isEssential()) {
             int bg = active
                     ? (hovered ? 0xFFFF2B3E : 0xFFE5192B)
                     : (hovered ? 0xFF383838 : 0xFF2B2B2B);
@@ -4502,7 +5905,11 @@ public class PvPReviewScreen extends Screen {
     }
 
     private int drawSelectableWrappedLines(GuiGraphics g, String text, int x, int y, int wrapW, int color, int groupId) {
-        var style = McTheme.isModern() ? McTheme.UI_FONT_STYLE : net.minecraft.network.chat.Style.EMPTY;
+        return drawSelectableWrappedLines(g, text, x, y, wrapW, color, groupId, UI_FONT);
+    }
+
+    private int drawSelectableWrappedLines(GuiGraphics g, String text, int x, int y, int wrapW, int color, int groupId, float scale) {
+        var style = McTheme.useSmoothFont() ? McTheme.UI_FONT_STYLE : net.minecraft.network.chat.Style.EMPTY;
         List<net.minecraft.network.chat.FormattedText> lines = font.getSplitter().splitLines(text == null ? "" : text, Math.max(16, wrapW), style);
         if (lines.isEmpty()) lines = List.of(net.minecraft.network.chat.FormattedText.of(""));
         boolean hasSel = hasTextSelection();
@@ -4510,24 +5917,25 @@ public class PvPReviewScreen extends Screen {
         int anchorGroup = (selAnchorLine >= 0 && selAnchorLine < selectableLines.size())
                 ? selectableLines.get(selAnchorLine).groupId() : groupId;
 
+        int lineStep = Math.max(7, Math.round(11.5f * scale));
         int ly = y;
         for (net.minecraft.network.chat.FormattedText ft : lines) {
             String lineStr = ft.getString();
-            int lineW = sw(lineStr, UI_FONT);
+            int lineW = sw(lineStr, scale);
             int idx = selectableLines.size();
-            selectableLines.add(new SelectableLine(lineStr, x, ly, lineW, 9, UI_FONT, groupId));
+            selectableLines.add(new SelectableLine(lineStr, x, ly, lineW, lineStep, scale, groupId));
 
             if (hasSel && range != null && groupId == anchorGroup && idx >= range[0] && idx <= range[2]) {
                 int sChar = (idx == range[0]) ? Math.max(0, Math.min(lineStr.length(), range[1])) : 0;
                 int eChar = (idx == range[2]) ? Math.max(0, Math.min(lineStr.length(), range[3])) : lineStr.length();
                 if (eChar > sChar) {
-                    int sx = x + sw(lineStr.substring(0, sChar), UI_FONT);
-                    int ex = x + sw(lineStr.substring(0, eChar), UI_FONT);
-                    g.fill(sx, ly - 1, ex + 1, ly + 8, 0x6638BDF8);
+                    int sx = x + sw(lineStr.substring(0, sChar), scale);
+                    int ex = x + sw(lineStr.substring(0, eChar), scale);
+                    g.fill(sx, ly - 1, ex + 1, ly + lineStep - 1, 0x6638BDF8);
                 }
             }
-            drawScaledText(g, lineStr, x, ly, color, false, UI_FONT);
-            ly += 9;
+            drawScaledText(g, lineStr, x, ly, color, false, scale);
+            ly += lineStep;
         }
         return ly;
     }
@@ -4642,49 +6050,100 @@ public class PvPReviewScreen extends Screen {
         return super.mouseReleased(event);
     }
 
+    private void stepSmoothScrolls() {
+        long now = System.nanoTime();
+        double dt = lastScrollAnimNs == 0L ? 0.016 : Math.max(0.001, Math.min(0.05, (now - lastScrollAnimNs) / 1_000_000_000.0));
+        lastScrollAnimNs = now;
+        double k = 1.0 - Math.exp(-16.0 * dt);
+
+        sidebarScroll = advanceScroll(sidebarScroll, sidebarMaxScroll, k, 0);
+        bulletsScroll = advanceScroll(bulletsScroll, bulletsMaxScroll, k, 1);
+        dataScroll = advanceScroll(dataScroll, dataMaxScroll, k, 2);
+        settingsScroll = advanceScroll(settingsScroll, settingsMaxScroll, k, 3);
+        capeListScroll = advanceScroll(capeListScroll, capeListMaxScroll, k, 4);
+        fxListScroll = advanceScroll(fxListScroll, fxListMaxScroll, k, 5);
+    }
+
+    private int advanceScroll(int fieldVal, int maxScroll, double k, int slot) {
+        double cur = switch (slot) {
+            case 0 -> sidebarScrollCur;
+            case 1 -> bulletsScrollCur;
+            case 2 -> dataScrollCur;
+            case 3 -> settingsScrollCur;
+            case 4 -> capeListScrollCur;
+            default -> fxListScrollCur;
+        };
+        double target = switch (slot) {
+            case 0 -> sidebarScrollTarget;
+            case 1 -> bulletsScrollTarget;
+            case 2 -> dataScrollTarget;
+            case 3 -> settingsScrollTarget;
+            case 4 -> capeListScrollTarget;
+            default -> fxListScrollTarget;
+        };
+        // If code externally snapped the scroll (e.g. tab/match switch reset to 0), sync smooth state
+        if (Math.abs(fieldVal - (int) Math.round(cur)) > 1) {
+            cur = fieldVal;
+            target = fieldVal;
+        }
+        target = Math.max(0.0, Math.min(maxScroll, target));
+        cur = Math.max(0.0, Math.min(maxScroll, cur));
+        double diff = target - cur;
+        if (Math.abs(diff) < 0.2) {
+            cur = target;
+        } else {
+            cur += diff * k;
+        }
+        switch (slot) {
+            case 0 -> { sidebarScrollCur = cur; sidebarScrollTarget = target; }
+            case 1 -> { bulletsScrollCur = cur; bulletsScrollTarget = target; }
+            case 2 -> { dataScrollCur = cur; dataScrollTarget = target; }
+            case 3 -> { settingsScrollCur = cur; settingsScrollTarget = target; }
+            case 4 -> { capeListScrollCur = cur; capeListScrollTarget = target; }
+            default -> { fxListScrollCur = cur; fxListScrollTarget = target; }
+        }
+        return (int) Math.round(cur);
+    }
+
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (showCapes) {
             if (cosmeticsTab == 0 && capeListMaxScroll > 0) {
-                int delta = (int) Math.round(-scrollY * 22.0);
-                if (delta == 0 && scrollY != 0) delta = scrollY > 0 ? -14 : 14;
-                capeListScroll = Math.max(0, Math.min(capeListMaxScroll, capeListScroll + delta));
+                double delta = -scrollY * 30.0;
+                capeListScrollTarget = Math.max(0.0, Math.min(capeListMaxScroll, capeListScrollTarget + delta));
             } else if ((cosmeticsTab == 1 || cosmeticsTab == 2) && fxListMaxScroll > 0) {
-                int delta = (int) Math.round(-scrollY * 22.0);
-                if (delta == 0 && scrollY != 0) delta = scrollY > 0 ? -14 : 14;
-                fxListScroll = Math.max(0, Math.min(fxListMaxScroll, fxListScroll + delta));
+                double delta = -scrollY * 30.0;
+                fxListScrollTarget = Math.max(0.0, Math.min(fxListMaxScroll, fxListScrollTarget + delta));
             }
             return true;
         }
         if (showSettings) {
             if (settingsMaxScroll > 0) {
-                int delta = (int) Math.round(-scrollY * 22.0);
-                if (delta == 0 && scrollY != 0) delta = scrollY > 0 ? -14 : 14;
-                settingsScroll = Math.max(0, Math.min(settingsMaxScroll, settingsScroll + delta));
+                double delta = -scrollY * 30.0;
+                settingsScrollTarget = Math.max(0.0, Math.min(settingsMaxScroll, settingsScrollTarget + delta));
             }
             return true;
         }
         if (shouldShowLifetimeCongrats()) return true;
-        int delta = (int) Math.round(-scrollY * 26.0);
-        if (delta == 0 && scrollY != 0) delta = scrollY > 0 ? -16 : 16;
+        double delta = -scrollY * 34.0;
 
-        // 1. Left Matches sidebar
-        if (mouseX >= 0 && mouseX < sideW && mouseY >= topBarH) {
-            sidebarScroll = Math.max(0, Math.min(sidebarMaxScroll, sidebarScroll + delta));
+        // 1. Left Matches sidebar (Studio rail spans full height)
+        if (mouseX >= 0 && mouseX < sideW && (McTheme.isStudio() || mouseY >= topBarH)) {
+            sidebarScrollTarget = Math.max(0.0, Math.min(sidebarMaxScroll, sidebarScrollTarget + delta));
             return true;
         }
 
-        // 2. Overview tab: scroll the whole page cleanly
+        // 2. Overview tab scrolling (unified floating sheet scrolls bulletsScroll smoothly)
         if (activeTab == ReviewTab.OVERVIEW && mouseX >= contentX && mouseY >= topBarH) {
             if (bulletsMaxScroll > 0) {
-                bulletsScroll = Math.max(0, Math.min(bulletsMaxScroll, bulletsScroll + delta));
+                bulletsScrollTarget = Math.max(0.0, Math.min(bulletsMaxScroll, bulletsScrollTarget + delta));
             }
             return true;
         }
 
         // 3. Data & Tactics tabs
         if ((activeTab == ReviewTab.DATA || activeTab == ReviewTab.TACTICS) && mouseX >= contentX && mouseY >= topBarH) {
-            dataScroll = Math.max(0, Math.min(dataMaxScroll, dataScroll + delta));
+            dataScrollTarget = Math.max(0.0, Math.min(dataMaxScroll, dataScrollTarget + delta));
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -4754,10 +6213,10 @@ public class PvPReviewScreen extends Screen {
             if (key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_PAGE_UP) step = -step;
             if (activeTab == ReviewTab.OVERVIEW) {
                 if (bulletsMaxScroll > 0) {
-                    bulletsScroll = Math.max(0, Math.min(bulletsMaxScroll, bulletsScroll + step));
+                    bulletsScrollTarget = Math.max(0.0, Math.min(bulletsMaxScroll, bulletsScrollTarget + step));
                 }
             } else {
-                dataScroll = Math.max(0, Math.min(dataMaxScroll, dataScroll + step));
+                dataScrollTarget = Math.max(0.0, Math.min(dataMaxScroll, dataScrollTarget + step));
             }
             return true;
         }

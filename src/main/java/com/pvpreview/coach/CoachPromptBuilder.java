@@ -82,30 +82,33 @@ public final class CoachPromptBuilder {
                 "- Ending health: player %s HP, opponent %s HP\n",
                 fmt1(fight.finalSelfHp), fmt1(fight.finalOppHp)));
 
-        sb.append(String.format(Locale.ROOT,
-                "- Swings: %d total, %d landed, %d missed, %d unverified (hit rate: %s)\n",
-                m.totalSwings, m.confirmedHits, m.confirmedMisses, m.unresolvedAttempts, fmtPct(m.hitConfirmRatePct)));
-        sb.append(String.format(Locale.ROOT,
-                "- Swing timing: average charge %s, fully charged %s of swings, %d crits (%s), %d uppercut/rising-jump swings, %d W-tap sprint resets (%s)\n",
-                fmtPct(m.avgAttackCooldownPct), fmtPct(m.fullChargeSwingPct),
-                m.critHits, fmtPct(m.critRatePct), m.risingJumpSwings,
-                m.sprintResetHits, fmtPct(m.sprintResetRatePct)));
+        // Omit raw hit rate in shield/bait modes (Axe, SMP, Crystal, Creeper) so AI never criticises shield baits as bad aim
+        boolean isShieldOrExplosiveMode = (mode == PvPMode.AXE || mode == PvPMode.SMP
+                || mode == PvPMode.CRYSTAL || mode == PvPMode.CREEPER);
+        if (isShieldOrExplosiveMode) {
+            sb.append(String.format(Locale.ROOT,
+                    "- Melee swings: %d landed, %d crits (%s), %d W-tap sprint resets (%s)\n",
+                    m.confirmedHits, m.critHits, fmtPct(m.critRatePct),
+                    m.sprintResetHits, fmtPct(m.sprintResetRatePct)));
+        } else {
+            sb.append(String.format(Locale.ROOT,
+                    "- Swings: %d total, %d landed, %d missed (hit rate: %s), %d crits (%s), %d W-tap sprint resets (%s)\n",
+                    m.totalSwings, m.confirmedHits, m.confirmedMisses, fmtPct(m.hitConfirmRatePct),
+                    m.critHits, fmtPct(m.critRatePct), m.sprintResetHits, fmtPct(m.sprintResetRatePct)));
+        }
         sb.append(String.format(Locale.ROOT,
                 "- Damage and combos: dealt %s HP, took %s HP, best combo %d hits (opponent's best %d hits)\n",
                 fmt1(m.totalDamageDealt), fmt1(m.totalDamageTaken), m.longestComboDealt, m.longestComboTaken));
         sb.append(String.format(Locale.ROOT,
-                "- Trades: %d total (won %d, lost %d, tied %d), got first hit %s of the time\n",
-                m.totalExchanges, m.exchangesWon, m.exchangesLost, m.exchangesEven, fmtPct(m.firstHitAdvantagePct)));
-        sb.append(String.format(Locale.ROOT,
-                "- Spacing and movement: average hit distance %s blocks (ideal for %s is %.1f-%.1f blocks; %s in ideal range), pushed too close %d times, swung out of reach %d times\n",
-                fmt2(m.avgAttackDistance), mode.getDisplayName(), mode.getIdealMinRange(), mode.getIdealMaxRange(),
-                fmtPct(m.idealRangePct), m.overextensions, m.outOfReachSwings));
-        sb.append(String.format(Locale.ROOT,
-                "- Strafing and aim: sprinting %s of fight, jumping %s, strafing left %s vs right %s, repeated same strafe %d trades in a row (%s), crosshair on enemy %s of swings\n",
-                fmtPct(m.sprintRatioPct), fmtPct(m.jumpRatioPct),
-                fmtPct(m.leftStrafePct), fmtPct(m.rightStrafePct),
-                m.maxRepeatedStrafeExchanges, m.repeatedStrafeSide != null ? m.repeatedStrafeSide.toLowerCase(Locale.ROOT) : "none",
-                fmtPct(m.crosshairOnTargetPct)));
+                "- Trades: %d total (won %d, lost %d, tied %d), got first hit %s of the time, avg hit distance %s blocks\n",
+                m.totalExchanges, m.exchangesWon, m.exchangesLost, m.exchangesEven,
+                fmtPct(m.firstHitAdvantagePct), fmt2(m.avgAttackDistance)));
+        // Only surface strafe repetition when genuinely extreme AND losing trades (prevents generic "mix up strafes" spam)
+        if (m.maxRepeatedStrafeExchanges >= 4 && m.exchangesLost > m.exchangesWon && m.repeatedStrafeSide != null) {
+            sb.append(String.format(Locale.ROOT,
+                    "- Predictable strafe pattern: repeated %s strafe %d trades in a row while losing trades\n",
+                    m.repeatedStrafeSide.toLowerCase(Locale.ROOT), m.maxRepeatedStrafeExchanges));
+        }
         sb.append(String.format(Locale.ROOT,
                 "- Defense and shields: took %d hits, lowest health %s HP, popped %d own totems vs %d enemy totems, blocked %d hits, broke enemy shield %d times (avg follow-up hit %s, wasted %d shield stuns with 0 follow-up hits), own shield broken %d times\n",
                 m.hitsTaken, fmt1(m.lowestSelfHp), m.selfTotemsPopped, m.oppTotemsPopped,
@@ -190,6 +193,8 @@ public final class CoachPromptBuilder {
             }
         }
 
+        appendTurningPointContext(sb, fight);
+
         if (fight.events != null && !fight.events.isEmpty()) {
             sb.append("KEY TURNING POINTS:\n");
             List<CombatEvent> highSignal = new ArrayList<>();
@@ -215,13 +220,161 @@ public final class CoachPromptBuilder {
         }
 
         if (com.pvpreview.PvPReviewClient.getStorage() != null) {
+            List<FightRecord> allMatches = com.pvpreview.PvPReviewClient.getStorage().getAllMatches();
+            appendRecurringLeaksContext(sb, fight, allMatches);
             String memory = com.pvpreview.PvPReviewClient.getStorage().buildPlayerMemoryContext(fight);
             if (memory != null && !memory.isBlank()) {
                 sb.append(memory);
             }
+            String tierBench = com.pvpreview.tactics.TierEstimator.buildBenchmarkAndRoutineContext(allMatches, mode);
+            if (tierBench != null && !tierBench.isBlank()) {
+                sb.append("\n").append(tierBench);
+            }
         }
 
         return sb.toString();
+    }
+
+    /**
+     * Finds the single biggest HP-swing windows (worst damage burst taken and best burst dealt)
+     * and pairs each with the exact combat events inside that 3-second window so the AI diagnoses
+     * the real turning point instead of reciting averages.
+     */
+    private static void appendTurningPointContext(StringBuilder sb, FightRecord fight) {
+        if (fight == null || fight.hpSamples == null || fight.hpSamples.size() < 3) return;
+        var samples = fight.hpSamples;
+
+        double worstSelfDrop = 0.0;
+        long worstStart = 0, worstEnd = 0;
+        double worstFrom = 0, worstTo = 0;
+
+        double bestOppDrop = 0.0;
+        long bestStart = 0, bestEnd = 0;
+        double bestFrom = 0, bestTo = 0;
+
+        for (int i = 0; i < samples.size(); i++) {
+            var a = samples.get(i);
+            for (int j = i + 1; j < samples.size(); j++) {
+                var b = samples.get(j);
+                long dt = b.relMs - a.relMs;
+                if (dt > 3500L) break;
+                if (dt < 400L) continue;
+                if (a.selfHp != null && b.selfHp != null) {
+                    double drop = a.selfHp - b.selfHp;
+                    if (drop > worstSelfDrop) {
+                        worstSelfDrop = drop;
+                        worstStart = a.relMs;
+                        worstEnd = b.relMs;
+                        worstFrom = a.selfHp;
+                        worstTo = b.selfHp;
+                    }
+                }
+                if (a.oppHp != null && b.oppHp != null) {
+                    double drop = a.oppHp - b.oppHp;
+                    if (drop > bestOppDrop) {
+                        bestOppDrop = drop;
+                        bestStart = a.relMs;
+                        bestEnd = b.relMs;
+                        bestFrom = a.oppHp;
+                        bestTo = b.oppHp;
+                    }
+                }
+            }
+        }
+
+        if (worstSelfDrop < 4.0 && bestOppDrop < 4.0) return;
+        sb.append("TURNING POINTS:\n");
+        if (worstSelfDrop >= 4.0) {
+            String evSummary = summarizeEventsInWindow(fight.events, worstStart - 500L, worstEnd + 500L);
+            sb.append(String.format(Locale.ROOT,
+                    "- WORST MOMENT (%s to %s): player dropped %.1f -> %.1f HP (-%.1f HP)%s\n",
+                    fmtTs(worstStart), fmtTs(worstEnd), worstFrom, worstTo, worstSelfDrop,
+                    evSummary.isEmpty() ? "" : (" | events: " + evSummary)));
+        }
+        if (bestOppDrop >= 4.0) {
+            String evSummary = summarizeEventsInWindow(fight.events, bestStart - 500L, bestEnd + 500L);
+            sb.append(String.format(Locale.ROOT,
+                    "- BEST PLAY (%s to %s): opponent dropped %.1f -> %.1f HP (-%.1f HP)%s\n",
+                    fmtTs(bestStart), fmtTs(bestEnd), bestFrom, bestTo, bestOppDrop,
+                    evSummary.isEmpty() ? "" : (" | events: " + evSummary)));
+        }
+    }
+
+    private static String summarizeEventsInWindow(List<CombatEvent> events, long fromMs, long toMs) {
+        if (events == null || events.isEmpty()) return "";
+        List<String> parts = new ArrayList<>();
+        for (CombatEvent ev : events) {
+            if (ev == null || ev.relMs < fromMs || ev.relMs > toMs) continue;
+            if (ev.type == CombatEventType.FIGHT_START || ev.type == CombatEventType.FIGHT_END) continue;
+            String d = safe(ev.detail);
+            if (!d.isEmpty() && !parts.contains(d)) {
+                parts.add(d);
+                if (parts.size() >= 3) break;
+            }
+        }
+        return String.join("; ", parts);
+    }
+
+    /**
+     * Detects concrete recurring leaks across the player's last 10 fights in the same mode
+     * so the coach calls out real multi-match habits rather than one-off noise.
+     */
+    private static void appendRecurringLeaksContext(StringBuilder sb, FightRecord current, List<FightRecord> allMatches) {
+        if (current == null || allMatches == null || allMatches.size() < 3) return;
+        PvPMode mode = current.mode != null ? current.mode : PvPMode.DUEL;
+        List<FightRecord> recent = new ArrayList<>();
+        for (FightRecord r : allMatches) {
+            if (r == null || r.metrics == null || r.mode != mode) continue;
+            recent.add(r);
+            if (recent.size() >= 10) break;
+        }
+        int n = recent.size();
+        if (n < 3) return;
+
+        int shieldBrokenCount = 0, wastedShieldCount = 0;
+        int groundedSlamCount = 0, blockedSlamCount = 0, slowSwapCount = 0;
+        int punishedPotCount = 0, lowStrengthCount = 0;
+        int slowTotemCount = 0, unignitedCartCount = 0;
+        int lostFirstHitCount = 0;
+
+        for (FightRecord r : recent) {
+            FightMetrics rm = r.metrics;
+            if (rm.shieldDisablesTaken > 0) shieldBrokenCount++;
+            if (rm.wastedShieldDisables > 0) wastedShieldCount++;
+            if (rm.stunSlamFailGrounded > 0) groundedSlamCount++;
+            if (rm.maceSmashesBlocked > 0) blockedSlamCount++;
+            if (rm.avgAxeToMaceSwapMs != null && rm.avgAxeToMaceSwapMs > 220.0) slowSwapCount++;
+            if (rm.hitsTakenDuringPot > 0) punishedPotCount++;
+            if (rm.secondsWithoutStrength >= 8.0) lowStrengthCount++;
+            if (rm.slowTotemRestocks > 0) slowTotemCount++;
+            if (rm.unignitedCarts > 0 || rm.slowCartBowShots > 0) unignitedCartCount++;
+            if (rm.firstHitAdvantagePct != null && rm.firstHitAdvantagePct < 40.0) lostFirstHitCount++;
+        }
+
+        List<String> leaks = new ArrayList<>();
+        int threshold = Math.max(2, (n + 1) / 2);
+        if (shieldBrokenCount >= threshold) leaks.add("Own shield got disabled in " + shieldBrokenCount + "/" + n + " recent " + mode.getDisplayName() + " fights");
+        if (wastedShieldCount >= threshold) leaks.add("Broke enemy shield with 0 follow-up hit in " + wastedShieldCount + "/" + n + " recent fights");
+        if ((mode == PvPMode.SPEARMACE || mode == PvPMode.MACE) && groundedSlamCount >= threshold) leaks.add("Touched ground before mace swing in " + groundedSlamCount + "/" + n + " recent fights");
+        if ((mode == PvPMode.SPEARMACE || mode == PvPMode.MACE) && blockedSlamCount >= threshold) leaks.add("Slammed into raised shield without axe stun in " + blockedSlamCount + "/" + n + " recent fights");
+        if ((mode == PvPMode.SPEARMACE || mode == PvPMode.MACE) && slowSwapCount >= threshold) leaks.add("Axe-to-mace swap over 220ms in " + slowSwapCount + "/" + n + " recent fights");
+        if ((mode == PvPMode.NETHPOT || mode == PvPMode.DIAPOT) && punishedPotCount >= threshold) leaks.add("Took hits mid-pot in " + punishedPotCount + "/" + n + " recent fights");
+        if ((mode == PvPMode.NETHPOT || mode == PvPMode.DIAPOT || mode == PvPMode.SPEARMACE) && lowStrengthCount >= threshold) leaks.add("Fought 8s+ without Strength active in " + lowStrengthCount + "/" + n + " recent fights");
+        if (mode == PvPMode.CRYSTAL && slowTotemCount >= threshold) leaks.add("Slow totem restock (>600ms) in " + slowTotemCount + "/" + n + " recent fights");
+        if ((mode == PvPMode.CART_HT || mode == PvPMode.CART_LT) && unignitedCartCount >= threshold) leaks.add("Slow/unignited cart bow ignition in " + unignitedCartCount + "/" + n + " recent fights");
+        if (lostFirstHitCount >= threshold) leaks.add("Lost first-hit advantage (<40%) in " + lostFirstHitCount + "/" + n + " recent fights");
+
+        if (!leaks.isEmpty()) {
+            sb.append("RECURRING HABITS (last ").append(n).append(" ").append(mode.getDisplayName()).append(" fights):\n");
+            for (String lk : leaks) {
+                sb.append("- ").append(lk).append("\n");
+            }
+        }
+    }
+
+    private static String fmtTs(long ms) {
+        long s = Math.max(0L, ms / 1000L);
+        return String.format(Locale.ROOT, "%d:%02d", s / 60L, s % 60L);
     }
 
     private static boolean isHighSignalEvent(CombatEvent ev) {

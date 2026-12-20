@@ -118,7 +118,14 @@ public final class ModeDetector {
             return PvPMode.CRYSTAL;
         }
 
-        // Priority 3.5: SMP / Diamond SMP (must run BEFORE NethPot/DiaPot because SMP kits carry splash pots + totems/shields/cobwebs/xp bottles)
+        // Priority 3.4: NethPot / DiaPot with high splash-pot count (10+ splash pots or 5+ heal pots thrown, no cobwebs/buckets).
+        // Must run BEFORE SMP because standard NethPot kits on PvP Club / MCTiers include a totem and/or XP bottles + pearls.
+        if (!hasCobweb && !hasLavaOrWater
+                && (splashPots >= 10 || (m != null && (m.healPotsThrown >= 5 || m.potionsThrown >= 8)))) {
+            return hasNetheriteArmor ? PvPMode.NETHPOT : PvPMode.DIAPOT;
+        }
+
+        // Priority 3.5: SMP / Diamond SMP (cobwebs/buckets/totems/shields + pearls/xp without a full pot inventory)
         if ((hasNetheriteArmor || hasDiamondArmor)
                 && (hasTotem
                     || (hasShield && hasPearl)
@@ -127,7 +134,7 @@ public final class ModeDetector {
             return PvPMode.SMP;
         }
 
-        // Priority 4: NethPot / DiaPot (pure pot kits — no totems, no shields, no cobwebs)
+        // Priority 4: NethPot / DiaPot fallback (pure pot kits — low remaining pots late in fight)
         if (splashPots >= 4 || (m != null && m.potionsThrown >= 3)) {
             return hasNetheriteArmor ? PvPMode.NETHPOT : PvPMode.DIAPOT;
         }

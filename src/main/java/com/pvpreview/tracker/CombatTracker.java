@@ -1687,6 +1687,8 @@ public class CombatTracker {
         }
 
         long now = System.currentTimeMillis();
+        // Trim post-round idle samples & arena-reset instant heals (e.g. winner healed to 20 HP right as duel ends)
+        trimPostRoundHpSamples(activeFight, lastCombatActivityMs - fightStartMs);
         activeFight.durationMs = Math.max(500L, now - fightStartMs);
         activeFight.result = result;
         if (mc.player != null && activeFight.finalSelfHp == null) {
@@ -1697,7 +1699,9 @@ public class CombatTracker {
             if (!opp.isAlive() || opp.getHealth() <= 0.0f) {
                 activeFight.finalOppHp = 0.0;
             } else if (anyOppHpChangeObserved) {
-                activeFight.finalOppHp = observeTotalHp(opp);
+                // Use the last trimmed combat sample if it exists so arena-reset 20 HP heal isn't saved as finalOppHp
+                Double trimmedOpp = lastNonNullOppHp(activeFight);
+                activeFight.finalOppHp = trimmedOpp != null ? trimmedOpp : observeTotalHp(opp);
             }
         }
 
@@ -1732,6 +1736,8 @@ public class CombatTracker {
 
         if (meaningful) {
             storage.save(finished);
+            com.pvpreview.cosmetics.TempoCosmeticsManager.reportFinishedMatchAsync(config, finished);
+            com.pvpreview.tactics.TrainingRoutineManager.onFightFinished(mc, finished);
             if (com.pvpreview.PvPReviewClient.getClipRecorder() != null) {
                 com.pvpreview.PvPReviewClient.getClipRecorder().onFightSaved(finished.id);
             }
@@ -1752,6 +1758,42 @@ public class CombatTracker {
         } else if (com.pvpreview.PvPReviewClient.getClipRecorder() != null) {
             com.pvpreview.PvPReviewClient.getClipRecorder().onFightDiscarded();
         }
+    }
+
+    /**
+     * Removes trailing post-combat idle samples (>1s after last combat activity) and instantaneous
+     * end-of-round server arena heals (e.g. winner reset to 20.0 HP right as duel ends).
+     */
+    private static void trimPostRoundHpSamples(FightRecord fight, long lastCombatRelMs) {
+        if (fight == null || fight.hpSamples == null || fight.hpSamples.size() <= 2) return;
+        List<HpSample> samples = fight.hpSamples;
+        long cutoffMs = Math.max(1500L, lastCombatRelMs + 1000L);
+        while (samples.size() > 2 && samples.get(samples.size() - 1).relMs > cutoffMs) {
+            samples.remove(samples.size() - 1);
+        }
+        // Strip sudden final-tick arena-reset heal spike to >=19.5 HP (+7 HP jump in 1 sample)
+        for (int pass = 0; pass < 3 && samples.size() > 2; pass++) {
+            HpSample last = samples.get(samples.size() - 1);
+            HpSample prev = samples.get(samples.size() - 2);
+            boolean oppResetSpike = last.oppHp != null && prev.oppHp != null
+                    && last.oppHp >= 19.5 && (last.oppHp - prev.oppHp) >= 7.0;
+            boolean selfResetSpike = last.selfHp != null && prev.selfHp != null
+                    && last.selfHp >= 19.5 && (last.selfHp - prev.selfHp) >= 7.0;
+            if (oppResetSpike || selfResetSpike) {
+                samples.remove(samples.size() - 1);
+            } else {
+                break;
+            }
+        }
+    }
+
+    private static Double lastNonNullOppHp(FightRecord fight) {
+        if (fight == null || fight.hpSamples == null) return null;
+        for (int i = fight.hpSamples.size() - 1; i >= 0; i--) {
+            Double v = fight.hpSamples.get(i).oppHp;
+            if (v != null) return v;
+        }
+        return null;
     }
 
     private void maybeNotifyRival(Minecraft mc, String oppName) {

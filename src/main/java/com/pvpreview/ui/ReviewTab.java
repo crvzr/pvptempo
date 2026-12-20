@@ -4,9 +4,11 @@ public enum ReviewTab {
     OVERVIEW("Overview"),
     DATA("Data"),
     REPLAY("Replay"),
-    TACTICS("Tech");
+    TACTICS("Practice");
 
     public enum DataSection {
+        KEY("Key Stats"),
+        PROGRESS("Progress"),
         COMBAT("Combat"),
         MOVEMENT("Movement"),
         ITEMS("Items"),

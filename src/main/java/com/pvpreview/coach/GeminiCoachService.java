@@ -249,6 +249,18 @@ public class GeminiCoachService {
                 callHostedBackend(config, "/v1/coach/chat", fight, List.of(), q, scoutContext), EXECUTOR);
     }
 
+    public CompletableFuture<CoachReply> requestTrainingRoutine(ModConfig config, FightRecord fight, String routineContext) {
+        String q = "Build a personalized 3-step training routine based on my estimated tier and biggest weaknesses. Name specific Tempo Practice tab drills where they match and give exact reps or in-game goals for my next session.";
+        return CompletableFuture.supplyAsync(() ->
+                callHostedBackend(config, "/v1/coach/chat", fight, List.of(), q, routineContext), EXECUTOR);
+    }
+
+    public CompletableFuture<CoachReply> requestTierBenchmark(ModConfig config, FightRecord fight, String benchmarkContext) {
+        String q = "Compare my playstyle and stats directly against LT1/HT1 players in this mode, and explain the top 2 things holding me back from reaching the next tier.";
+        return CompletableFuture.supplyAsync(() ->
+                callHostedBackend(config, "/v1/coach/chat", fight, List.of(), q, benchmarkContext), EXECUTOR);
+    }
+
     public record TrialStartResult(boolean success, String licenseKey, String message) {
     }
 

@@ -199,6 +199,7 @@ public final class TacticCatalog {
             String msg = "§8[§cPractice · " + t.name() + "§8] §a✓ " + detail
                     + (currentStreak >= 2 ? " §7(Streak: §f" + currentStreak + "§7)" : "");
             sendChat(mc, msg);
+            TrainingRoutineManager.onDrillSuccess(mc, tacticId);
         } else {
             currentStreak = 0;
             String msg = "§8[§cPractice · " + t.name() + "§8] §c✗ " + detail;

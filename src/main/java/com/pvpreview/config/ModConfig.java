@@ -61,11 +61,12 @@ public class ModConfig {
     public String replayQuality = "BALANCED"; // LOW, BALANCED, HIGH
     public boolean advancedRecordingSettings = false; // OFF by default
     public int replayResolutionHeight = 480; // 360, 480, 720 (used when advancedRecordingSettings is true)
-    public String uiTheme = "MINECRAFT"; // MINECRAFT, MODERN
+    public String uiTheme = "STUDIO"; // STUDIO, MINECRAFT, MODERN, ESSENTIAL
     public String killEffect = "none"; // none, crimson, lightning, gold, void, frostbite, sakura, pulse, supernova, tempo_dev_nova
     public String totemEffect = "none"; // independent elemental totem pop effect ID
     public String totemPopEffectMode = "ALL"; // ALL, ENEMY_ONLY, OFF
     public String activeTrainingTactic = ""; // "", "stun_slam", "w_tap", etc.
+    public com.pvpreview.tactics.TrainingRoutineManager.TrainingRoutine trainingRoutine = null;
     public String pngExportDir = "screenshots"; // screenshots, desktop, downloads, pictures, or custom path
     public int maxSavedMatches = 200;
 
@@ -94,7 +95,7 @@ public class ModConfig {
                     if (cfg.cliModel == null) cfg.cliModel = "gemini-4-carbon-low";
                     if (cfg.autoEndSeconds < 20) cfg.autoEndSeconds = 45;
                     if (cfg.disabledServers == null) cfg.disabledServers = new java.util.ArrayList<>();
-                    if (cfg.uiTheme == null || cfg.uiTheme.isBlank()) cfg.uiTheme = "MINECRAFT";
+                    if (cfg.uiTheme == null || cfg.uiTheme.isBlank()) cfg.uiTheme = "STUDIO";
                     if (cfg.killEffect == null || cfg.killEffect.isBlank()) cfg.killEffect = "none";
                     if (cfg.totemEffect == null || cfg.totemEffect.isBlank()) cfg.totemEffect = "none";
                     if (cfg.totemPopEffectMode == null || (!"ALL".equals(cfg.totemPopEffectMode)

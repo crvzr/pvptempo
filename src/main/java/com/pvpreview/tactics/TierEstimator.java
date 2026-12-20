@@ -190,4 +190,158 @@ public final class TierEstimator {
     private static double clamp01(double v) {
         return Math.max(0.0, Math.min(1.0, v));
     }
+
+    public static String nextTierLabel(String currentLabel) {
+        if (currentLabel == null || "Unranked".equalsIgnoreCase(currentLabel)) return "LT5";
+        for (int i = 0; i < TIERS.length - 1; i++) {
+            if (TIERS[i].equalsIgnoreCase(currentLabel)) return TIERS[i + 1];
+        }
+        return "HT1";
+    }
+
+    /**
+     * Builds a concise, grounded comparison of the player's recent stats against LT1/HT1 benchmarks
+     * plus matching Tempo Tech practice drills so the AI Coach can generate personalized training routines
+     * and explain what's holding the player back from the next tier.
+     */
+    public static String buildBenchmarkAndRoutineContext(List<FightRecord> allMatches, PvPMode mode) {
+        if (allMatches == null || allMatches.isEmpty()) return "";
+        PvPMode targetMode = mode != null ? mode : PvPMode.DUEL;
+        List<FightRecord> modeMatches = new ArrayList<>();
+        for (FightRecord f : allMatches) {
+            if (f != null && f.mode == targetMode) modeMatches.add(f);
+        }
+        List<FightRecord> sample = modeMatches.size() >= 2 ? modeMatches : allMatches;
+        TierResult modeTier = estimateForMode(allMatches, targetMode);
+        TierResult overallTier = estimateOverall(allMatches);
+        TierResult activeTier = !"Unranked".equals(modeTier.label()) ? modeTier : overallTier;
+
+        double hitSum = 0, hitN = 0;
+        double cdSum = 0, cdN = 0;
+        double resetSum = 0, resetN = 0;
+        double idealSum = 0, idealN = 0;
+        double firstHitSum = 0, firstHitN = 0;
+        int exWon = 0, exTot = 0;
+        int stunLand = 0, stunAtt = 0;
+        double axeSwapSum = 0, axeSwapN = 0;
+        int cartDet = 0, cartPlc = 0;
+        double cartBowSum = 0, cartBowN = 0;
+        int panicPots = 0, totalPots = 0;
+        double strUpSum = 0, strUpN = 0;
+        double totemMsSum = 0, totemMsN = 0;
+
+        int limit = Math.min(15, sample.size());
+        for (int i = 0; i < limit; i++) {
+            FightMetrics m = sample.get(i).metrics;
+            if (m == null) continue;
+            if (m.hitConfirmRatePct != null) { hitSum += m.hitConfirmRatePct; hitN++; }
+            if (m.avgAttackCooldownPct != null) { cdSum += m.avgAttackCooldownPct; cdN++; }
+            if (m.sprintResetRatePct != null) { resetSum += m.sprintResetRatePct; resetN++; }
+            if (m.idealRangePct != null) { idealSum += m.idealRangePct; idealN++; }
+            if (m.firstHitAdvantagePct != null) { firstHitSum += m.firstHitAdvantagePct; firstHitN++; }
+            exWon += m.exchangesWon;
+            exTot += m.exchangesWon + m.exchangesLost;
+            stunLand += m.stunSlamsLanded;
+            stunAtt += m.stunSlamAttempts;
+            if (m.avgAxeToMaceSwapMs != null) { axeSwapSum += m.avgAxeToMaceSwapMs; axeSwapN++; }
+            cartDet += m.tntCartsDetonated;
+            cartPlc += m.tntCartsPlaced;
+            if (m.avgCartToBowMs != null) { cartBowSum += m.avgCartToBowMs; cartBowN++; }
+            panicPots += m.panicPots;
+            totalPots += m.potionsThrown;
+            if (m.strengthUptimePct != null) { strUpSum += m.strengthUptimePct; strUpN++; }
+            if (m.avgTotemRestockMs != null) { totemMsSum += m.avgTotemRestockMs; totemMsN++; }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("TIER & HT1/LT1 BENCHMARK CONTEXT (").append(targetMode.getDisplayName()).append(", last ").append(limit).append(" fights):\n");
+        sb.append("- Estimated tier: ").append(activeTier.label())
+                .append(" (next tier: ").append(nextTierLabel(activeTier.label()))
+                .append(", score ").append(activeTier.score()).append("/100, ").append(activeTier.sampleCount()).append(" fights)\n");
+
+        List<String> gaps = new ArrayList<>();
+        if (hitN > 0) {
+            double avg = hitSum / hitN;
+            sb.append(String.format(java.util.Locale.ROOT, "- Hit confirm rate: %.0f%% (LT1/HT1 benchmark: 74-82%%)\n", avg));
+            if (avg < 68) gaps.add(String.format(java.util.Locale.ROOT, "hit confirm %.0f%% vs 74-82%% LT1/HT1", avg));
+        }
+        if (exTot >= 3) {
+            double avg = (exWon * 100.0) / exTot;
+            sb.append(String.format(java.util.Locale.ROOT, "- Exchange win rate: %.0f%% (LT1/HT1 benchmark: 68-76%%)\n", avg));
+            if (avg < 60) gaps.add(String.format(java.util.Locale.ROOT, "trade win rate %.0f%% vs 68-76%% LT1/HT1", avg));
+        }
+        if (firstHitN > 0) {
+            double avg = firstHitSum / firstHitN;
+            sb.append(String.format(java.util.Locale.ROOT, "- First-hit rate: %.0f%% (LT1/HT1 benchmark: 62-72%%)\n", avg));
+            if (avg < 54) gaps.add(String.format(java.util.Locale.ROOT, "first-hit rate %.0f%% vs 62-72%% LT1/HT1", avg));
+        }
+        if (resetN > 0) {
+            double avg = resetSum / resetN;
+            sb.append(String.format(java.util.Locale.ROOT, "- W-tap / sprint-reset rate: %.0f%% (LT1/HT1 benchmark: 55-68%%)\n", avg));
+            if (avg < 45) gaps.add(String.format(java.util.Locale.ROOT, "sprint resets %.0f%% vs 55-68%% LT1/HT1", avg));
+        }
+        if (idealN > 0) {
+            double avg = idealSum / idealN;
+            sb.append(String.format(java.util.Locale.ROOT, "- Ideal spacing range: %.0f%% (LT1/HT1 benchmark: 52-65%%)\n", avg));
+            if (avg < 45) gaps.add(String.format(java.util.Locale.ROOT, "ideal spacing %.0f%% vs 52-65%% LT1/HT1", avg));
+        }
+        if (cdN > 0) {
+            double avg = cdSum / cdN;
+            sb.append(String.format(java.util.Locale.ROOT, "- Swing charge discipline: %.0f%% (LT1/HT1 benchmark: 96-99%%)\n", avg));
+            if (avg < 92) gaps.add(String.format(java.util.Locale.ROOT, "swing charge %.0f%% vs 96-99%% LT1/HT1", avg));
+        }
+        if ((targetMode == PvPMode.SPEARMACE || targetMode == PvPMode.MACE) && (stunAtt > 0 || axeSwapN > 0)) {
+            if (stunAtt > 0) {
+                double pct = (stunLand * 100.0) / stunAtt;
+                sb.append(String.format(java.util.Locale.ROOT, "- Stun slam conversion: %.0f%% (%d/%d) (LT1/HT1 benchmark: 60-75%%)\n", pct, stunLand, stunAtt));
+                if (pct < 55) gaps.add(String.format(java.util.Locale.ROOT, "stun slam rate %.0f%% vs 60-75%% LT1/HT1", pct));
+            }
+            if (axeSwapN > 0) {
+                double ms = axeSwapSum / axeSwapN;
+                sb.append(String.format(java.util.Locale.ROOT, "- Avg axe-to-mace swap: %.0fms (LT1/HT1 benchmark: <180ms)\n", ms));
+                if (ms > 210) gaps.add(String.format(java.util.Locale.ROOT, "axe-to-mace swap %.0fms vs <180ms LT1/HT1", ms));
+            }
+        } else if ((targetMode == PvPMode.CART_HT || targetMode == PvPMode.CART_LT) && (cartPlc > 0 || cartBowN > 0)) {
+            if (cartPlc > 0) {
+                double pct = (cartDet * 100.0) / cartPlc;
+                sb.append(String.format(java.util.Locale.ROOT, "- Cart detonation rate: %.0f%% (%d/%d) (LT1/HT1 benchmark: 70-85%%)\n", pct, cartDet, cartPlc));
+                if (pct < 65) gaps.add(String.format(java.util.Locale.ROOT, "cart detonation %.0f%% vs 70-85%% LT1/HT1", pct));
+            }
+            if (cartBowN > 0) {
+                double ms = cartBowSum / cartBowN;
+                sb.append(String.format(java.util.Locale.ROOT, "- Avg cart-to-bow ignition: %.0fms (LT1/HT1 benchmark: <320ms)\n", ms));
+                if (ms > 360) gaps.add(String.format(java.util.Locale.ROOT, "cart-to-bow %.0fms vs <320ms LT1/HT1", ms));
+            }
+        } else if ((targetMode == PvPMode.NETHPOT || targetMode == PvPMode.DIAPOT) && (totalPots > 0 || strUpN > 0)) {
+            if (totalPots > 0) {
+                double clean = 100.0 - (panicPots * 100.0) / totalPots;
+                sb.append(String.format(java.util.Locale.ROOT, "- Clean pot timing: %.0f%% (LT1/HT1 benchmark: 90%%+)\n", clean));
+                if (clean < 85) gaps.add(String.format(java.util.Locale.ROOT, "clean pots %.0f%% vs 90%%+ LT1/HT1", clean));
+            }
+            if (strUpN > 0) {
+                double up = strUpSum / strUpN;
+                sb.append(String.format(java.util.Locale.ROOT, "- Strength uptime: %.0f%% (LT1/HT1 benchmark: 92%%+)\n", up));
+                if (up < 88) gaps.add(String.format(java.util.Locale.ROOT, "strength uptime %.0f%% vs 92%%+ LT1/HT1", up));
+            }
+        } else if (targetMode == PvPMode.CRYSTAL && totemMsN > 0) {
+            double ms = totemMsSum / totemMsN;
+            sb.append(String.format(java.util.Locale.ROOT, "- Avg totem restock: %.0fms (LT1/HT1 benchmark: <350ms)\n", ms));
+            if (ms > 420) gaps.add(String.format(java.util.Locale.ROOT, "totem restock %.0fms vs <350ms LT1/HT1", ms));
+        }
+
+        if (!gaps.isEmpty()) {
+            sb.append("- Biggest gaps holding back next tier: ").append(String.join("; ", gaps)).append("\n");
+        }
+
+        List<String> drills = new ArrayList<>();
+        for (TacticCatalog.Tactic t : TacticCatalog.ALL) {
+            if (TacticCatalog.appliesToMode(t, targetMode)) {
+                drills.add(t.name());
+            }
+        }
+        if (!drills.isEmpty()) {
+            sb.append("- Matching Tempo Practice tab drills: ").append(String.join(", ", drills)).append("\n");
+        }
+        return sb.toString();
+    }
 }

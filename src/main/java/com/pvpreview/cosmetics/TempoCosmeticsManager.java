@@ -255,6 +255,84 @@ public final class TempoCosmeticsManager {
 
     private static volatile long lastProfileSyncMs = 0L;
 
+    /**
+     * Reports a single finished multiplayer match to the append-only server-side ledger
+     * (/v1/profile/match) so deleting local match logs can never inflate leaderboard WR.
+     */
+    public static void reportFinishedMatchAsync(ModConfig cfg, com.pvpreview.model.FightRecord fight) {
+        if (cfg == null || fight == null || fight.id == null || fight.id.isBlank()) return;
+        if (fight.result != com.pvpreview.model.FightResult.WIN
+                && fight.result != com.pvpreview.model.FightResult.LOSS
+                && fight.result != com.pvpreview.model.FightResult.DRAW) {
+            return;
+        }
+        if (fight.durationMs < 4000L) return;
+        if (fight.opponentName == null || fight.opponentName.isBlank()
+                || "Unknown".equalsIgnoreCase(fight.opponentName.trim())) {
+            return;
+        }
+        String username = null;
+        try {
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            // Never count singleplayer mob/dummy tests toward multiplayer leaderboard stats
+            if (mc == null || mc.getCurrentServer() == null || mc.getUser() == null) return;
+            username = mc.getUser().getName();
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (username == null || username.isBlank()) return;
+
+        JsonObject payload = new JsonObject();
+        payload.addProperty("matchId", fight.id);
+        payload.addProperty("result", fight.result.name());
+        payload.addProperty("mode", fight.mode != null ? fight.mode.getDisplayName() : "Duel");
+        payload.addProperty("opponent", fight.opponentName);
+        payload.addProperty("durationMs", fight.durationMs);
+
+        var storage = com.pvpreview.PvPReviewClient.getStorage();
+        if (storage != null) {
+            var allMatches = storage.getAllMatches();
+            if (allMatches != null && !allMatches.isEmpty()) {
+                var overall = com.pvpreview.tactics.TierEstimator.estimateOverall(allMatches);
+                if (overall != null && overall.label() != null) {
+                    payload.addProperty("overallTier", overall.label());
+                }
+                java.util.Set<com.pvpreview.model.PvPMode> seenModes = java.util.EnumSet.noneOf(com.pvpreview.model.PvPMode.class);
+                for (var f : allMatches) {
+                    if (f.mode != null) seenModes.add(f.mode);
+                }
+                com.pvpreview.model.PvPMode bestMode = null;
+                com.pvpreview.tactics.TierEstimator.TierResult bestTier = null;
+                for (var mode : seenModes) {
+                    var res = com.pvpreview.tactics.TierEstimator.estimateForMode(allMatches, mode);
+                    if (res != null && !"—".equals(res.label()) && (bestTier == null || res.score() > bestTier.score())) {
+                        bestTier = res;
+                        bestMode = mode;
+                    }
+                }
+                if (bestMode != null && bestTier != null) {
+                    payload.addProperty("topMode", bestMode.getDisplayName());
+                    payload.addProperty("topModeTier", bestTier.label());
+                }
+            }
+        }
+
+        final String mcName = username;
+        final String baseUrl = resolveBaseUrl(cfg);
+        CompletableFuture.runAsync(() -> {
+            try {
+                HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl + "/v1/profile/match"))
+                        .timeout(Duration.ofSeconds(6))
+                        .header("Content-Type", "application/json")
+                        .header("X-MC-Username", mcName)
+                        .POST(HttpRequest.BodyPublishers.ofString(payload.toString(), StandardCharsets.UTF_8))
+                        .build();
+                HTTP.send(req, HttpResponse.BodyHandlers.discarding());
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     public static void syncProfileSummaryAsync(ModConfig cfg) {
         if (cfg == null) return;
         long now = System.currentTimeMillis();

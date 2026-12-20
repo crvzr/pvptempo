@@ -157,7 +157,12 @@ public final class DiscordRpcService {
         frame.addProperty("nonce", UUID.randomUUID().toString());
 
         if (sendPacket(OP_FRAME, GSON.toJson(frame))) {
-            lastSignature = sig;
+            // Drain Discord's SET_ACTIVITY reply so the IPC buffer never fills up & drops the connection
+            if (readFrame()) {
+                lastSignature = sig;
+            } else {
+                closeConnection();
+            }
         } else {
             closeConnection();
         }
@@ -171,7 +176,9 @@ public final class DiscordRpcService {
             frame.addProperty("cmd", "SET_ACTIVITY");
             frame.add("args", args);
             frame.addProperty("nonce", UUID.randomUUID().toString());
-            sendPacket(OP_FRAME, GSON.toJson(frame));
+            if (sendPacket(OP_FRAME, GSON.toJson(frame))) {
+                readFrame();
+            }
         } catch (Exception ignored) {
         }
     }
