@@ -98,17 +98,14 @@ public final class McTheme {
         STUDIO
     }
 
-    public static volatile Style STYLE = Style.MINECRAFT;
+    public static volatile Style STYLE = Style.STUDIO;
 
     public static void setStyle(String raw) {
-        if ("STUDIO".equalsIgnoreCase(raw) || "SAAS".equalsIgnoreCase(raw)) {
-            STYLE = Style.STUDIO;
-        } else if ("ESSENTIAL".equalsIgnoreCase(raw) || "MINIMAL".equalsIgnoreCase(raw)) {
+        if ("ESSENTIAL".equalsIgnoreCase(raw) || "MINIMAL".equalsIgnoreCase(raw)) {
             STYLE = Style.ESSENTIAL;
-        } else if ("MINECRAFT".equalsIgnoreCase(raw) || "DEFAULT".equalsIgnoreCase(raw)) {
-            STYLE = Style.MINECRAFT;
         } else {
-            STYLE = Style.MODERN;
+            // Modern (Studio Clean Floating HUD) is the default; legacy Default/Modern map here.
+            STYLE = Style.STUDIO;
         }
     }
 

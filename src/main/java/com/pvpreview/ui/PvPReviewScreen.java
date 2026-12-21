@@ -170,7 +170,7 @@ public class PvPReviewScreen extends Screen {
     protected void init() {
         super.init();
         ModConfig initCfg = PvPReviewClient.getConfig();
-        McTheme.setStyle(initCfg != null ? initCfg.uiTheme : "MINECRAFT");
+        McTheme.setStyle(initCfg != null ? initCfg.uiTheme : "STUDIO");
         computeLayout();
         refreshMatches(selectedMatch == null);
         if (needsActivationPrompt()) {
@@ -354,7 +354,7 @@ public class PvPReviewScreen extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         ModConfig themeCfg = PvPReviewClient.getConfig();
-        McTheme.setStyle(themeCfg != null ? themeCfg.uiTheme : "MINECRAFT");
+        McTheme.setStyle(themeCfg != null ? themeCfg.uiTheme : "STUDIO");
         stepSmoothScrolls();
         computeLayout();
         renderBackground(g, mouseX, mouseY, partialTick);
@@ -2823,7 +2823,7 @@ public class PvPReviewScreen extends Screen {
             if (!planBuilderOpen) {
                 boolean hasCustom = routine != null && routine.customPlan;
                 String bTitle = hasCustom
-                        ? ((routine.modeName != null ? routine.modeName : "PvP") + " Plan · " + (routine.startTier != null ? routine.startTier : "LT4") + " → " + (routine.goalTier != null ? routine.goalTier : "HT2"))
+                        ? ((routine.modeName != null ? routine.modeName : "PvP") + " Plan · " + (routine.startTier != null ? routine.startTier : "LT4") + " to " + (routine.goalTier != null ? routine.goalTier : "HT2"))
                         : "Create a Practice Plan";
                 String bSub = hasCustom && routine.steps != null
                         ? (routine.completedCount() + " of " + routine.steps.size() + " steps complete · tailored tech for your tier goal")
@@ -2846,17 +2846,18 @@ public class PvPReviewScreen extends Screen {
                     });
                 }
             } else {
-                // Interactive Plan Builder: Gamemode + Starting Tier + Goal Tier
+                // Interactive Plan Builder: Gamemode + Starting Tier + Goal Tier (pixel-aligned baselines)
+                int lblOff = Math.max(0, (11 - Math.round(8 * 0.56f)) / 2);
                 drawScaledText(g, "Create Practice Plan", sx + 10, sy0 + 7, McTheme.STUDIO_TEXT_BRIGHT, false, 0.76f);
                 int cancelW = sw("Cancel", 0.58f) + 6;
                 if (sy0 + 6 >= sheetY && sy0 + 18 <= sViewBot) {
-                    drawScaledLink(g, sx + studioW - cancelW - 10, sy0 + 6, cancelW, 10, "Cancel", 0.58f, mouseX, mouseY,
+                    drawScaledLink(g, sx + studioW - cancelW - 10, sy0 + 5, cancelW, 11, "Cancel", 0.58f, mouseX, mouseY,
                             McTheme.STUDIO_TEXT_MUTED, McTheme.STUDIO_TEXT_BRIGHT, () -> planBuilderOpen = false);
                 }
 
                 // Row 1: Gamemode
                 int row1Y = sy0 + 21;
-                drawScaledText(g, "Mode", sx + 10, row1Y + 2, McTheme.STUDIO_TEXT_DIM, false, 0.56f);
+                drawScaledText(g, "Mode", sx + 10, row1Y + lblOff, McTheme.STUDIO_TEXT_DIM, false, 0.56f);
                 int mx = sx + 48;
                 for (PvPMode pm : planModes) {
                     String ml = pm == PvPMode.CART_LT ? "Cart" : pm.getDisplayName();
@@ -2868,13 +2869,13 @@ public class PvPReviewScreen extends Screen {
                                 sel ? McTheme.STUDIO_TEXT_BRIGHT : McTheme.STUDIO_TEXT_MUTED, McTheme.STUDIO_TEXT_BRIGHT,
                                 () -> planDraftMode = pm);
                     }
-                    if (sel) McTheme.drawHairlineH(g, mx + 1, row1Y + 10, mw - 2, McTheme.STUDIO_TEXT_PRIMARY);
+                    if (sel) McTheme.drawHairlineH(g, mx + 2, row1Y + 10, mw - 4, McTheme.STUDIO_TEXT_PRIMARY);
                     mx += mw + 5;
                 }
 
                 // Row 2: Starting Tier
                 int row2Y = sy0 + 37;
-                drawScaledText(g, "Start", sx + 10, row2Y + 2, McTheme.STUDIO_TEXT_DIM, false, 0.56f);
+                drawScaledText(g, "Start", sx + 10, row2Y + lblOff, McTheme.STUDIO_TEXT_DIM, false, 0.56f);
                 int tx = sx + 48;
                 for (int ti = 0; ti < tiers.length - 1; ti++) {
                     String tl = tiers[ti];
@@ -2891,13 +2892,13 @@ public class PvPReviewScreen extends Screen {
                                     }
                                 });
                     }
-                    if (sel) McTheme.drawHairlineH(g, tx + 1, row2Y + 10, tw - 2, McTheme.STUDIO_TEXT_PRIMARY);
+                    if (sel) McTheme.drawHairlineH(g, tx + 2, row2Y + 10, tw - 4, McTheme.STUDIO_TEXT_PRIMARY);
                     tx += tw + 5;
                 }
 
                 // Row 3: Goal Tier
                 int row3Y = sy0 + 53;
-                drawScaledText(g, "Goal", sx + 10, row3Y + 2, McTheme.STUDIO_TEXT_DIM, false, 0.56f);
+                drawScaledText(g, "Goal", sx + 10, row3Y + lblOff, McTheme.STUDIO_TEXT_DIM, false, 0.56f);
                 int gx2 = sx + 48;
                 for (int ti = 1; ti < tiers.length; ti++) {
                     String tl = tiers[ti];
@@ -2911,17 +2912,17 @@ public class PvPReviewScreen extends Screen {
                                 sel ? McTheme.STUDIO_TEXT_BRIGHT : McTheme.STUDIO_TEXT_MUTED, McTheme.STUDIO_TEXT_BRIGHT,
                                 () -> planDraftGoalIdx = idx);
                     } else {
-                        drawScaledText(g, tl, gx2 + 2, row3Y + 2, 0xFF2E2E34, false, 0.56f);
+                        drawScaledText(g, tl, gx2 + (tw - sw(tl, 0.56f)) / 2, row3Y + lblOff, 0xFF2E2E34, false, 0.56f);
                     }
-                    if (sel) McTheme.drawHairlineH(g, gx2 + 1, row3Y + 10, tw - 2, McTheme.STUDIO_TEXT_PRIMARY);
+                    if (sel) McTheme.drawHairlineH(g, gx2 + 2, row3Y + 10, tw - 4, McTheme.STUDIO_TEXT_PRIMARY);
                     gx2 += tw + 5;
                 }
 
                 // Row 4: Summary + Build Plan button
                 int row4Y = sy0 + 71;
                 String previewTxt = (planDraftMode == PvPMode.CART_LT ? "Cart" : planDraftMode.getDisplayName())
-                        + " · " + tiers[planDraftStartIdx] + " → " + tiers[planDraftGoalIdx];
-                drawScaledText(g, previewTxt, sx + 10, row4Y + 3, McTheme.STUDIO_TEXT_SECONDARY, false, 0.60f);
+                        + " · " + tiers[planDraftStartIdx] + " to " + tiers[planDraftGoalIdx];
+                drawScaledText(g, previewTxt, sx + 10, row4Y + 4, McTheme.STUDIO_TEXT_SECONDARY, false, 0.60f);
                 int buildW = sw("Build plan", 0.60f) + 14;
                 if (row4Y >= sheetY && row4Y + 15 <= sViewBot) {
                     drawStudioBtn(g, sx + studioW - buildW - 10, row4Y, buildW, 14, "Build plan", 0.60f, mouseX, mouseY, true, () -> {
@@ -4601,24 +4602,14 @@ public class PvPReviewScreen extends Screen {
         if (segY >= bodyTop && segY + 18 <= bodyBot) {
             McTheme.drawInsetSlot(g, innerX, segY - 1, innerW, 20, McTheme.cardBg());
             int sGap = 3;
-            int sW = (innerW - 4 - sGap * 3) / 4;
+            int sW = (innerW - 4 - sGap) / 2;
             int sx = innerX + 2;
-            drawMinimalButton(g, sx, segY + 1, sW, 16, "Default", mouseX, mouseY, McTheme.isMinecraft(), McTheme.TEXT_WHITE, () -> {
-                cfg.uiTheme = "MINECRAFT";
-                McTheme.setStyle(cfg.uiTheme);
-                cfg.save();
-            });
-            drawMinimalButton(g, sx + (sW + sGap), segY + 1, sW, 16, "Modern", mouseX, mouseY, McTheme.isModern(), McTheme.TEXT_WHITE, () -> {
-                cfg.uiTheme = "MODERN";
-                McTheme.setStyle(cfg.uiTheme);
-                cfg.save();
-            });
-            drawMinimalButton(g, sx + (sW + sGap) * 2, segY + 1, sW, 16, "Minimal", mouseX, mouseY, McTheme.isEssential(), McTheme.TEXT_WHITE, () -> {
+            drawMinimalButton(g, sx, segY + 1, sW, 16, "Minimal", mouseX, mouseY, McTheme.isEssential(), McTheme.TEXT_WHITE, () -> {
                 cfg.uiTheme = "ESSENTIAL";
                 McTheme.setStyle(cfg.uiTheme);
                 cfg.save();
             });
-            drawMinimalButton(g, sx + (sW + sGap) * 3, segY + 1, innerW - 4 - (sW + sGap) * 3, 16, "Studio", mouseX, mouseY, McTheme.isStudio(), McTheme.TEXT_WHITE, () -> {
+            drawMinimalButton(g, sx + sW + sGap, segY + 1, innerW - 4 - (sW + sGap), 16, "Modern", mouseX, mouseY, McTheme.isStudio(), McTheme.TEXT_WHITE, () -> {
                 cfg.uiTheme = "STUDIO";
                 McTheme.setStyle(cfg.uiTheme);
                 cfg.save();
