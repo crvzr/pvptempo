@@ -123,6 +123,12 @@ public class PvPReviewScreen extends Screen {
     private String discordClaimStatus = "";
     private KeyMapping rebindingKey = null;
 
+    // Practice Plan Builder state
+    private boolean planBuilderOpen = false;
+    private PvPMode planDraftMode = PvPMode.SPEARMACE;
+    private int planDraftStartIdx = 2; // LT4
+    private int planDraftGoalIdx = 7;  // HT2
+
     // Fullscreen layout geometry
     private static final float UI_FONT = 0.80f;
     private static final float SIDE_FONT = 0.76f;
@@ -2784,12 +2790,23 @@ public class PvPReviewScreen extends Screen {
         int startY = y;
 
         if (McTheme.isStudio()) {
-            // Minimal v2 Practice header + hairline-separated routine steps (exact 1:1 with Paper Minimal v2)
-            int studioW = Math.min(540, Math.max(240, contentW - 56));
-            int sx = contentX + (contentW - studioW) / 2;
-            int sViewY = contentY + 20;
+            // Concept A2 Floating Obsidian Sheet for Practice (matches Overview 1:1)
+            int outerY = studioOuterY();
+            int sheetW = studioSheetW();
+            int sheetX = studioSheetX();
+            int sheetY = topBarH;
+            int sheetH = Math.max(150, this.height - sheetY - outerY);
+            int sPadX = Math.max(14, Math.min(20, sheetW / 24));
+            int sx = sheetX + sPadX;
+            int studioW = sheetW - sPadX * 2;
+
+            McTheme.fillRoundedRect(g, sheetX + 2, sheetY + 4, sheetW, sheetH, 5, 0x66000000);
+            McTheme.drawCleanCard(g, sheetX, sheetY, sheetW, sheetH, 5, 0xF50C0C0E, 0xFF1E1E22);
+
+            int sViewY = sheetY + 11;
+            int sViewBot = sheetY + sheetH - 6;
             g.disableScissor();
-            g.enableScissor(contentX + 2, contentY, this.width - 2, this.height - 8);
+            g.enableScissor(sheetX + 1, sheetY + 1, sheetX + sheetW - 1, sViewBot);
             int sy0 = sViewY - dataScroll;
             int sStartY = sy0;
 
@@ -2797,78 +2814,159 @@ public class PvPReviewScreen extends Screen {
             com.pvpreview.tactics.TrainingRoutineManager.TrainingRoutine routine =
                     com.pvpreview.tactics.TrainingRoutineManager.getOrCreate(cfg, allMatches, prefMode);
 
-            // Top-right close button
-            drawTextLink(g, this.width - 24, 12, 16, 16, "×", mouseX, mouseY,
-                    McTheme.STUDIO_TEXT_MUTED, McTheme.STUDIO_TEXT_PRIMARY, this::onClose);
+            // ==================== 1. CREATE PLAN BANNER (TOP) ====================
+            String[] tiers = com.pvpreview.tactics.TrainingRoutineManager.TIERS;
+            PvPMode[] planModes = com.pvpreview.tactics.TrainingRoutineManager.PLAN_MODES;
+            int bannerH = planBuilderOpen ? 92 : 34;
+            McTheme.drawCleanCard(g, sx, sy0, studioW, bannerH, 4, 0xFF111114, 0xFF222227);
 
-            // Practice Header (compact)
-            drawScaledText(g, "Practice", sx, sy0, McTheme.STUDIO_TEXT_BRIGHT, false, 1.06f);
-            String subTxt = (routine != null && routine.modeName != null ? routine.modeName : "PvP");
-            if (routine != null && routine.tierPath != null && !routine.tierPath.isBlank()) {
-                subTxt += " · " + routine.tierPath.replace("→", "to").replace("->", "to");
-            }
-            if (routine != null && routine.steps != null && !routine.steps.isEmpty()) {
-                subTxt += " · " + routine.completedCount() + " of " + routine.steps.size() + " complete";
-            }
-            drawScaledText(g, subTxt, sx, sy0 + 13, McTheme.STUDIO_TEXT_MUTED, false, 0.66f);
+            if (!planBuilderOpen) {
+                boolean hasCustom = routine != null && routine.customPlan;
+                String bTitle = hasCustom
+                        ? ((routine.modeName != null ? routine.modeName : "PvP") + " Plan · " + (routine.startTier != null ? routine.startTier : "LT4") + " → " + (routine.goalTier != null ? routine.goalTier : "HT2"))
+                        : "Create a Practice Plan";
+                String bSub = hasCustom && routine.steps != null
+                        ? (routine.completedCount() + " of " + routine.steps.size() + " steps complete · tailored tech for your tier goal")
+                        : "Pick your gamemode, starting tier, and goal tier to get tailored tech.";
+                drawScaledText(g, McTheme.trimText(font, bTitle, (int) ((studioW - 96) / 0.78f)), sx + 10, sy0 + 7, McTheme.STUDIO_TEXT_BRIGHT, false, 0.78f);
+                drawScaledText(g, McTheme.trimText(font, bSub, (int) ((studioW - 96) / 0.58f)), sx + 10, sy0 + 19, McTheme.STUDIO_TEXT_MUTED, false, 0.58f);
 
-            int newBtnW = sw("Reset", 0.62f) + 12;
-            if (sy0 + 2 >= contentY && sy0 + 18 <= this.height - 8) {
-                drawStudioBtn(g, sx + studioW - newBtnW, sy0 + 2, newBtnW, 14, "Reset", 0.62f, mouseX, mouseY, false,
-                        () -> com.pvpreview.tactics.TrainingRoutineManager.regenerate(cfg, allMatches, prefMode));
-            }
-            sy0 += 25;
-
-            // Manual Goal / Plan selector (click any goal to switch training plan immediately)
-            com.pvpreview.tactics.TrainingRoutineManager.PlanGoal activeGoal =
-                    com.pvpreview.tactics.TrainingRoutineManager.PlanGoal.fromId(routine != null ? routine.goalId : null);
-            drawScaledText(g, "Goal", sx, sy0 + 2, McTheme.STUDIO_TEXT_DIM, false, 0.58f);
-            int gxGoal = sx + sw("Goal", 0.58f) + 10;
-            for (com.pvpreview.tactics.TrainingRoutineManager.PlanGoal goal : com.pvpreview.tactics.TrainingRoutineManager.PlanGoal.values()) {
-                int gwGoal = sw(goal.label, 0.60f) + 4;
-                if (gxGoal + gwGoal > sx + studioW) break;
-                boolean isSel = goal == activeGoal;
-                if (sy0 >= contentY && sy0 + 12 <= this.height - 8) {
-                    drawScaledLink(g, gxGoal, sy0, gwGoal, 11, goal.label, 0.60f, mouseX, mouseY,
-                            isSel ? McTheme.STUDIO_TEXT_BRIGHT : McTheme.STUDIO_TEXT_MUTED,
-                            McTheme.STUDIO_TEXT_BRIGHT,
-                            () -> com.pvpreview.tactics.TrainingRoutineManager.selectGoal(cfg, allMatches, prefMode, goal));
+                String ctaLbl = hasCustom ? "Edit plan" : "Create plan";
+                int ctaW = sw(ctaLbl, 0.60f) + 14;
+                if (sy0 + 9 >= sheetY && sy0 + 25 <= sViewBot) {
+                    drawStudioBtn(g, sx + studioW - ctaW - 10, sy0 + 9, ctaW, 15, ctaLbl, 0.60f, mouseX, mouseY, true, () -> {
+                        if (routine != null) {
+                            try {
+                                if (routine.modeId != null) planDraftMode = PvPMode.valueOf(routine.modeId);
+                            } catch (Exception ignored) {}
+                            if (routine.startTier != null) planDraftStartIdx = Math.min(tiers.length - 2, com.pvpreview.tactics.TrainingRoutineManager.tierIndex(routine.startTier));
+                            if (routine.goalTier != null) planDraftGoalIdx = Math.max(planDraftStartIdx + 1, com.pvpreview.tactics.TrainingRoutineManager.tierIndex(routine.goalTier));
+                        }
+                        planBuilderOpen = true;
+                    });
                 }
-                if (isSel) {
-                    McTheme.drawHairlineH(g, gxGoal + 2, sy0 + 10, gwGoal - 4, McTheme.STUDIO_TEXT_PRIMARY);
+            } else {
+                // Interactive Plan Builder: Gamemode + Starting Tier + Goal Tier
+                drawScaledText(g, "Create Practice Plan", sx + 10, sy0 + 7, McTheme.STUDIO_TEXT_BRIGHT, false, 0.76f);
+                int cancelW = sw("Cancel", 0.58f) + 6;
+                if (sy0 + 6 >= sheetY && sy0 + 18 <= sViewBot) {
+                    drawScaledLink(g, sx + studioW - cancelW - 10, sy0 + 6, cancelW, 10, "Cancel", 0.58f, mouseX, mouseY,
+                            McTheme.STUDIO_TEXT_MUTED, McTheme.STUDIO_TEXT_BRIGHT, () -> planBuilderOpen = false);
                 }
-                gxGoal += gwGoal + 8;
+
+                // Row 1: Gamemode
+                int row1Y = sy0 + 21;
+                drawScaledText(g, "Mode", sx + 10, row1Y + 2, McTheme.STUDIO_TEXT_DIM, false, 0.56f);
+                int mx = sx + 48;
+                for (PvPMode pm : planModes) {
+                    String ml = pm == PvPMode.CART_LT ? "Cart" : pm.getDisplayName();
+                    int mw = sw(ml, 0.56f) + 4;
+                    if (mx + mw > sx + studioW - 8) break;
+                    boolean sel = pm == planDraftMode;
+                    if (row1Y >= sheetY && row1Y + 12 <= sViewBot) {
+                        drawScaledLink(g, mx, row1Y, mw, 11, ml, 0.56f, mouseX, mouseY,
+                                sel ? McTheme.STUDIO_TEXT_BRIGHT : McTheme.STUDIO_TEXT_MUTED, McTheme.STUDIO_TEXT_BRIGHT,
+                                () -> planDraftMode = pm);
+                    }
+                    if (sel) McTheme.drawHairlineH(g, mx + 1, row1Y + 10, mw - 2, McTheme.STUDIO_TEXT_PRIMARY);
+                    mx += mw + 5;
+                }
+
+                // Row 2: Starting Tier
+                int row2Y = sy0 + 37;
+                drawScaledText(g, "Start", sx + 10, row2Y + 2, McTheme.STUDIO_TEXT_DIM, false, 0.56f);
+                int tx = sx + 48;
+                for (int ti = 0; ti < tiers.length - 1; ti++) {
+                    String tl = tiers[ti];
+                    int tw = sw(tl, 0.56f) + 4;
+                    if (tx + tw > sx + studioW - 8) break;
+                    boolean sel = ti == planDraftStartIdx;
+                    final int idx = ti;
+                    if (row2Y >= sheetY && row2Y + 12 <= sViewBot) {
+                        drawScaledLink(g, tx, row2Y, tw, 11, tl, 0.56f, mouseX, mouseY,
+                                sel ? McTheme.STUDIO_TEXT_BRIGHT : McTheme.STUDIO_TEXT_MUTED, McTheme.STUDIO_TEXT_BRIGHT, () -> {
+                                    planDraftStartIdx = idx;
+                                    if (planDraftGoalIdx <= planDraftStartIdx) {
+                                        planDraftGoalIdx = Math.min(tiers.length - 1, planDraftStartIdx + 1);
+                                    }
+                                });
+                    }
+                    if (sel) McTheme.drawHairlineH(g, tx + 1, row2Y + 10, tw - 2, McTheme.STUDIO_TEXT_PRIMARY);
+                    tx += tw + 5;
+                }
+
+                // Row 3: Goal Tier
+                int row3Y = sy0 + 53;
+                drawScaledText(g, "Goal", sx + 10, row3Y + 2, McTheme.STUDIO_TEXT_DIM, false, 0.56f);
+                int gx2 = sx + 48;
+                for (int ti = 1; ti < tiers.length; ti++) {
+                    String tl = tiers[ti];
+                    int tw = sw(tl, 0.56f) + 4;
+                    if (gx2 + tw > sx + studioW - 8) break;
+                    boolean valid = ti > planDraftStartIdx;
+                    boolean sel = ti == planDraftGoalIdx;
+                    final int idx = ti;
+                    if (valid && row3Y >= sheetY && row3Y + 12 <= sViewBot) {
+                        drawScaledLink(g, gx2, row3Y, tw, 11, tl, 0.56f, mouseX, mouseY,
+                                sel ? McTheme.STUDIO_TEXT_BRIGHT : McTheme.STUDIO_TEXT_MUTED, McTheme.STUDIO_TEXT_BRIGHT,
+                                () -> planDraftGoalIdx = idx);
+                    } else {
+                        drawScaledText(g, tl, gx2 + 2, row3Y + 2, 0xFF2E2E34, false, 0.56f);
+                    }
+                    if (sel) McTheme.drawHairlineH(g, gx2 + 1, row3Y + 10, tw - 2, McTheme.STUDIO_TEXT_PRIMARY);
+                    gx2 += tw + 5;
+                }
+
+                // Row 4: Summary + Build Plan button
+                int row4Y = sy0 + 71;
+                String previewTxt = (planDraftMode == PvPMode.CART_LT ? "Cart" : planDraftMode.getDisplayName())
+                        + " · " + tiers[planDraftStartIdx] + " → " + tiers[planDraftGoalIdx];
+                drawScaledText(g, previewTxt, sx + 10, row4Y + 3, McTheme.STUDIO_TEXT_SECONDARY, false, 0.60f);
+                int buildW = sw("Build plan", 0.60f) + 14;
+                if (row4Y >= sheetY && row4Y + 15 <= sViewBot) {
+                    drawStudioBtn(g, sx + studioW - buildW - 10, row4Y, buildW, 14, "Build plan", 0.60f, mouseX, mouseY, true, () -> {
+                        com.pvpreview.tactics.TrainingRoutineManager.createCustomPlan(
+                                cfg, allMatches, planDraftMode, tiers[planDraftStartIdx], tiers[planDraftGoalIdx]);
+                        planBuilderOpen = false;
+                    });
+                }
             }
-            sy0 += 15;
-            McTheme.drawHairlineH(g, sx, sy0, studioW, McTheme.STUDIO_BORDER);
-            sy0 += 8;
+            sy0 += bannerH + 10;
 
             if (needsActivationPrompt()) {
                 boolean expired = cfg != null && cfg.isTrialExpired();
-                int cardH = 84;
-                McTheme.drawCleanCard(g, sx, sy0, studioW, cardH, McTheme.STUDIO_SURFACE, McTheme.STUDIO_BORDER);
+                int cardH = 62;
+                McTheme.drawCleanCard(g, sx, sy0, studioW, cardH, 4, 0xFF111114, 0xFF222227);
                 drawScaledText(g, expired ? "Tempo Pro — Trial ended" : "Unlock live Practice Mode",
-                        sx + 14, sy0 + 12, McTheme.STUDIO_TEXT_BRIGHT, false, 0.90f);
-                drawScaledText(g, "Browse all drills below or unlock singleplayer live feedback + AI focus ($4/mo).",
-                        sx + 14, sy0 + 29, McTheme.STUDIO_TEXT_MUTED, false, 0.76f);
-                int btnY = sy0 + 52;
-                if (btnY >= contentY && btnY + 20 <= this.height - 8) {
+                        sx + 10, sy0 + 9, McTheme.STUDIO_TEXT_BRIGHT, false, 0.78f);
+                drawScaledText(g, "Browse all tech below or unlock singleplayer live feedback + AI coach ($4/mo).",
+                        sx + 10, sy0 + 22, McTheme.STUDIO_TEXT_MUTED, false, 0.60f);
+                int btnY = sy0 + 38;
+                if (btnY >= sheetY && btnY + 16 <= sViewBot) {
                     if (!expired) {
-                        int tw = 122;
-                        drawMinimalButton(g, sx + 14, btnY, tw, 20, trialLoading ? "Activating..." : "Start 3-day free trial",
-                                mouseX, mouseY, true, McTheme.TEXT_WHITE, () -> { if (!trialLoading) activateFreeTrial(); });
-                        drawMinimalButton(g, sx + 14 + tw + 8, btnY, 108, 20, "Get Pro ($4/mo)",
-                                mouseX, mouseY, false, McTheme.STUDIO_TEXT_PRIMARY, () -> openExternalUrl("https://pvptempo.com/#pricing"));
+                        drawStudioBtn(g, sx + 10, btnY, 92, 15, trialLoading ? "Activating..." : "Start 3-day trial", 0.60f, mouseX, mouseY, true,
+                                () -> { if (!trialLoading) activateFreeTrial(); });
+                        drawStudioBtn(g, sx + 108, btnY, 82, 15, "Get Pro ($4/mo)", 0.60f, mouseX, mouseY, false,
+                                () -> openExternalUrl("https://pvptempo.com/#pricing"));
                     } else {
-                        drawMinimalButton(g, sx + 14, btnY, 134, 20, "Get Tempo Pro ($4/mo)",
-                                mouseX, mouseY, true, McTheme.TEXT_WHITE, () -> openExternalUrl("https://pvptempo.com/#pricing"));
+                        drawStudioBtn(g, sx + 10, btnY, 92, 15, "Get Tempo Pro", 0.60f, mouseX, mouseY, true,
+                                () -> openExternalUrl("https://pvptempo.com/#pricing"));
                     }
                 }
-                sy0 += cardH + 14;
+                sy0 += cardH + 10;
             }
 
-            // Hairline-separated routine steps (clean, zero card boxes)
+            // Active Plan Steps (clearly belonging to the Plan section)
             if (routine != null && routine.steps != null && !routine.steps.isEmpty()) {
+                drawScaledText(g, "YOUR PLAN STEPS", sx, sy0, McTheme.STUDIO_TEXT_DIM, false, 0.56f);
+                int resetW = sw("Reset", 0.56f) + 6;
+                if (sy0 >= sheetY && sy0 + 10 <= sViewBot) {
+                    drawScaledLink(g, sx + studioW - resetW, sy0 - 1, resetW, 10, "Reset", 0.56f, mouseX, mouseY,
+                            McTheme.STUDIO_TEXT_DIM, McTheme.STUDIO_TEXT_BRIGHT,
+                            () -> com.pvpreview.tactics.TrainingRoutineManager.regenerate(cfg, allMatches, prefMode));
+                }
+                sy0 += 11;
+
                 int nextIdx = -1;
                 for (int si = 0; si < routine.steps.size(); si++) {
                     if (!routine.steps.get(si).completed) { nextIdx = si; break; }
@@ -2880,64 +2978,67 @@ public class PvPReviewScreen extends Screen {
                     boolean isDrill = "DRILL".equals(st.type) && st.tacticId != null && !st.tacticId.isBlank();
                     boolean isActiveDrill = isDrill && st.tacticId.equals(activeId);
                     boolean showBar = !isDone && (isActiveDrill || isNext);
-                    int rowH = showBar ? 36 : 30;
+                    int rowH = showBar ? 31 : 25;
 
-                    int rightReserve = 86;
+                    int rightReserve = 78;
                     int maxTxtW = Math.max(80, studioW - rightReserve);
                     int titleCol = isDone ? McTheme.STUDIO_TEXT_MUTED : (isActiveDrill || isNext ? McTheme.STUDIO_TEXT_BRIGHT : 0xFFD4D4D8);
-                    drawScaledText(g, McTheme.trimText(font, st.title, (int) (maxTxtW / 0.78f)), sx, sy0 + 5, titleCol, false, 0.78f);
+                    drawScaledText(g, McTheme.trimText(font, st.title, (int) (maxTxtW / 0.70f)), sx, sy0 + 3, titleCol, false, 0.70f);
                     if (st.reason != null && !st.reason.isBlank()) {
                         int subCol = isDone ? McTheme.STUDIO_TEXT_DIM : (isActiveDrill || isNext ? 0xFF8A8A93 : McTheme.STUDIO_TEXT_MUTED);
-                        drawScaledText(g, McTheme.trimText(font, st.reason, (int) (maxTxtW / 0.66f)), sx, sy0 + 15, subCol, false, 0.66f);
+                        drawScaledText(g, McTheme.trimText(font, st.reason, (int) (maxTxtW / 0.58f)), sx, sy0 + 12, subCol, false, 0.58f);
                     }
                     if (showBar) {
-                        int barW = Math.min(160, maxTxtW);
-                        g.fill(sx, sy0 + 27, sx + barW, sy0 + 29, 0xFF1E1E22);
+                        int barW = Math.min(140, maxTxtW);
+                        g.fill(sx, sy0 + 23, sx + barW, sy0 + 25, 0xFF1E1E22);
                         float pct = Math.min(1.0f, st.target > 0 ? (float) st.progress / st.target : 0f);
                         int fillW = Math.max(4, Math.round(barW * pct));
-                        g.fill(sx, sy0 + 27, sx + fillW, sy0 + 29, McTheme.STUDIO_TEXT_PRIMARY);
+                        g.fill(sx, sy0 + 23, sx + fillW, sy0 + 25, McTheme.STUDIO_TEXT_PRIMARY);
                     }
 
-                    // Right side: progress count + Done / Active / Start
                     String pTxt = st.progress + "/" + st.target;
-                    int pW = sw(pTxt, 0.68f);
-                    int actW = 40;
+                    int pW = sw(pTxt, 0.60f);
+                    int actW = 36;
                     int actX = sx + studioW - actW;
-                    int actY = sy0 + 7;
-                    drawScaledText(g, pTxt, actX - pW - 10, sy0 + 11,
+                    int actY = sy0 + 5;
+                    drawScaledText(g, pTxt, actX - pW - 8, sy0 + 8,
                             isDone ? McTheme.STUDIO_TEXT_DIM : (isActiveDrill || isNext ? McTheme.STUDIO_TEXT_SECONDARY : McTheme.STUDIO_TEXT_DIM),
-                            false, 0.68f);
+                            false, 0.60f);
 
                     if (isDone) {
-                        int dw = sw("Done", 0.70f);
-                        drawScaledText(g, "Done", sx + studioW - dw, sy0 + 11, McTheme.STUDIO_WIN, false, 0.70f);
-                    } else if (isDrill && !needsActivationPrompt() && actY >= contentY && actY + 15 <= this.height - 8) {
+                        int dw = sw("Done", 0.60f);
+                        drawScaledText(g, "Done", sx + studioW - dw, sy0 + 8, McTheme.STUDIO_WIN, false, 0.60f);
+                    } else if (isDrill && !needsActivationPrompt() && actY >= sheetY && actY + 14 <= sViewBot) {
                         final String tid = st.tacticId;
-                        drawMinimalButton(g, actX, actY, actW, 15,
-                                isActiveDrill ? "Active" : "Start", mouseX, mouseY, isActiveDrill,
-                                McTheme.TEXT_WHITE, () -> {
-                                    if (cfg != null) {
-                                        cfg.activeTrainingTactic = isActiveDrill ? "" : tid;
-                                        if (!isActiveDrill && Minecraft.getInstance().isLocalServer()) {
-                                            cfg.trackMobsForTesting = true;
-                                        }
-                                        cfg.save();
-                                        com.pvpreview.tactics.TacticCatalog.resetStreak();
-                                    }
-                                });
+                        drawStudioBtn(g, actX, actY, actW, 14, isActiveDrill ? "Active" : "Start", 0.58f, mouseX, mouseY, isActiveDrill, () -> {
+                            if (cfg != null) {
+                                cfg.activeTrainingTactic = isActiveDrill ? "" : tid;
+                                if (!isActiveDrill && Minecraft.getInstance().isLocalServer()) {
+                                    cfg.trackMobsForTesting = true;
+                                }
+                                cfg.save();
+                                com.pvpreview.tactics.TacticCatalog.resetStreak();
+                            }
+                        });
                     } else {
                         String tag = isDrill ? "Pro" : "Duels";
-                        int tw2 = sw(tag, 0.74f);
-                        drawScaledText(g, tag, sx + studioW - tw2, sy0 + 15, McTheme.STUDIO_TEXT_DIM, false, 0.74f);
+                        int tw2 = sw(tag, 0.60f);
+                        drawScaledText(g, tag, sx + studioW - tw2, sy0 + 8, McTheme.STUDIO_TEXT_DIM, false, 0.60f);
                     }
 
-                    g.fill(sx, sy0 + rowH - 1, sx + studioW, sy0 + rowH, 0xFF18181B);
+                    McTheme.drawHairlineH(g, sx, sy0 + rowH - 1, studioW, 0xFF18181B);
                     sy0 += rowH;
                 }
-                sy0 += 18;
             }
 
-            // Quiet text-only category filter row
+            // ==================== 2. SEPARATE ALL TECH LIBRARY ====================
+            sy0 += 16;
+            McTheme.drawHairlineH(g, sx, sy0, studioW, 0xFF27272A);
+            sy0 += 10;
+            drawScaledText(g, "All Tech", sx, sy0, McTheme.STUDIO_TEXT_BRIGHT, false, 0.88f);
+            drawScaledText(g, "Browse and practice any mechanic individually", sx, sy0 + 11, McTheme.STUDIO_TEXT_MUTED, false, 0.58f);
+            sy0 += 23;
+
             String[][] catTabs = {
                     {"All", "All"},
                     {"Sword", "Sword"},
@@ -2950,68 +3051,70 @@ public class PvPReviewScreen extends Screen {
             for (String[] ct : catTabs) {
                 String lbl = ct[0];
                 String catKey = ct[1];
-                int tw = sw(lbl, 0.78f);
+                int tw = sw(lbl, 0.62f) + 4;
                 boolean sel = catKey.equals(tacticsCategoryFilter);
-                if (sy0 >= contentY && sy0 + 14 <= this.height - 8) {
-                    drawTextLink(g, tabX - 2, sy0, tw + 4, 14, lbl, mouseX, mouseY,
-                            sel ? McTheme.STUDIO_TEXT_PRIMARY : 0xFF6E6E77, McTheme.STUDIO_TEXT_BRIGHT, () -> {
+                if (sy0 >= sheetY && sy0 + 12 <= sViewBot) {
+                    drawScaledLink(g, tabX, sy0, tw, 11, lbl, 0.62f, mouseX, mouseY,
+                            sel ? McTheme.STUDIO_TEXT_BRIGHT : 0xFF6E6E77, McTheme.STUDIO_TEXT_BRIGHT, () -> {
                                 tacticsCategoryFilter = catKey;
                                 dataScroll = 0;
                             });
                 }
-                tabX += tw + 16;
+                if (sel) McTheme.drawHairlineH(g, tabX + 2, sy0 + 10, tw - 4, McTheme.STUDIO_TEXT_PRIMARY);
+                tabX += tw + 10;
             }
-            sy0 += 24;
+            sy0 += 16;
+            McTheme.drawHairlineH(g, sx, sy0, studioW, 0xFF18181B);
+            sy0 += 4;
 
-            // Hairline-separated drill library below
             for (com.pvpreview.tactics.TacticCatalog.Tactic t : com.pvpreview.tactics.TacticCatalog.ALL) {
                 if (!"All".equals(tacticsCategoryFilter) && !t.category().equals(tacticsCategoryFilter)) continue;
                 boolean isActive = t.id().equals(activeId);
                 boolean expanded = t.id().equals(expandedTacticId) || isActive;
                 String[] howLines = t.howTo() != null ? t.howTo().split("\n") : new String[0];
-                int rowH = expanded ? (38 + howLines.length * 12 + 10) : 34;
-                if (sy0 + rowH >= contentY && sy0 <= this.height) {
-                    drawScaledText(g, t.name(), sx, sy0 + 6, isActive ? McTheme.STUDIO_TEXT_BRIGHT : 0xFFD4D4D8, false, 0.86f);
+                int rowH = expanded ? (30 + howLines.length * 10 + 6) : 27;
+                if (sy0 + rowH >= sheetY && sy0 <= sViewBot) {
+                    drawScaledText(g, t.name(), sx, sy0 + 4, isActive ? McTheme.STUDIO_TEXT_BRIGHT : 0xFFD4D4D8, false, 0.72f);
                     String subLine = t.goalHint() != null && !t.goalHint().isBlank() ? t.goalHint() : t.modes();
-                    drawScaledText(g, McTheme.trimText(font, subLine, (int) ((studioW - 90) / 0.74f)),
-                            sx, sy0 + 18, McTheme.STUDIO_TEXT_MUTED, false, 0.74f);
-                    if (!needsActivationPrompt() && sy0 + 8 >= contentY && sy0 + 25 <= this.height - 8) {
+                    drawScaledText(g, McTheme.trimText(font, subLine, (int) ((studioW - 76) / 0.58f)),
+                            sx, sy0 + 14, McTheme.STUDIO_TEXT_MUTED, false, 0.58f);
+                    if (!needsActivationPrompt() && sy0 + 6 >= sheetY && sy0 + 20 <= sViewBot) {
                         final String tid = t.id();
-                        drawMinimalButton(g, sx + studioW - 48, sy0 + 8, 48, 17, isActive ? "Active" : "Practice",
-                                mouseX, mouseY, isActive, McTheme.TEXT_WHITE, () -> {
-                                    if (cfg != null) {
-                                        cfg.activeTrainingTactic = isActive ? "" : tid;
-                                        if (!isActive && Minecraft.getInstance().isLocalServer()) {
-                                            cfg.trackMobsForTesting = true;
-                                        }
-                                        cfg.save();
-                                        com.pvpreview.tactics.TacticCatalog.resetStreak();
-                                    }
-                                });
+                        drawStudioBtn(g, sx + studioW - 44, sy0 + 6, 44, 14, isActive ? "Active" : "Practice", 0.58f, mouseX, mouseY, isActive, () -> {
+                            if (cfg != null) {
+                                cfg.activeTrainingTactic = isActive ? "" : tid;
+                                if (!isActive && Minecraft.getInstance().isLocalServer()) {
+                                    cfg.trackMobsForTesting = true;
+                                }
+                                cfg.save();
+                                com.pvpreview.tactics.TacticCatalog.resetStreak();
+                            }
+                        });
                     }
                     final String toggleId = t.id();
-                    if (sy0 >= contentY && sy0 + 28 <= this.height - 8) {
-                        hitBoxes.add(new HitBox(sx, sy0, studioW - 56, 28, () ->
+                    if (sy0 >= sheetY && sy0 + 24 <= sViewBot) {
+                        hitBoxes.add(new HitBox(sx, sy0, studioW - 50, 24, () ->
                                 expandedTacticId = toggleId.equals(expandedTacticId) ? "" : toggleId));
                     }
                     if (expanded) {
-                        int stY = sy0 + 34;
+                        int stY = sy0 + 26;
                         for (String step : howLines) {
-                            drawScaledText(g, McTheme.trimText(font, step, (int) ((studioW - 12) / 0.76f)),
-                                    sx + 8, stY, McTheme.STUDIO_TEXT_SECONDARY, false, 0.76f);
-                            stY += 12;
+                            drawScaledText(g, McTheme.trimText(font, step, (int) ((studioW - 12) / 0.60f)),
+                                    sx + 8, stY, McTheme.STUDIO_TEXT_SECONDARY, false, 0.60f);
+                            stY += 10;
                         }
                     }
-                    g.fill(sx, sy0 + rowH - 1, sx + studioW, sy0 + rowH, 0xFF18181B);
+                    McTheme.drawHairlineH(g, sx, sy0 + rowH - 1, studioW, 0xFF18181B);
                 }
                 sy0 += rowH;
             }
             g.disableScissor();
-            int totalH = (sy0 - sStartY) + 16;
-            dataMaxScroll = Math.max(0, totalH - (this.height - sViewY));
+            int totalH = (sy0 - sStartY) + 14;
+            int visH = Math.max(40, sViewBot - sViewY);
+            dataMaxScroll = Math.max(0, totalH - visH);
             dataScroll = Math.max(0, Math.min(dataScroll, dataMaxScroll));
             if (dataMaxScroll > 0) {
-                drawScrollbar(g, this.width - 7, sViewY, this.height - sViewY - 10, dataScroll, dataMaxScroll);
+                drawScrollbar(g, sheetX + sheetW - 5, sViewY, visH, dataScroll, dataMaxScroll);
             }
             return;
         }
@@ -3112,20 +3215,23 @@ public class PvPReviewScreen extends Screen {
                             McTheme.TEXT_LIGHT, () -> com.pvpreview.tactics.TrainingRoutineManager.regenerate(cfg, allMatches, prefMode));
                 }
 
-                // Manual Goal selector strip
-                com.pvpreview.tactics.TrainingRoutineManager.PlanGoal activeGoal =
-                        com.pvpreview.tactics.TrainingRoutineManager.PlanGoal.fromId(routine.goalId);
+                // Manual Mode selector strip for standard themes
                 int gyRow = y + 24;
-                drawScaledText(g, "Goal:", x + 12, gyRow + 3, McTheme.TEXT_DIM, false, 0.72f);
-                int gxGoal = x + 12 + sw("Goal:", 0.72f) + 6;
-                for (com.pvpreview.tactics.TrainingRoutineManager.PlanGoal goal : com.pvpreview.tactics.TrainingRoutineManager.PlanGoal.values()) {
-                    int gwGoal = sw(goal.label, 0.72f) + 10;
+                drawScaledText(g, "Mode:", x + 12, gyRow + 3, McTheme.TEXT_DIM, false, 0.72f);
+                int gxGoal = x + 12 + sw("Mode:", 0.72f) + 6;
+                String[] stdTiers = com.pvpreview.tactics.TrainingRoutineManager.TIERS;
+                for (PvPMode pm : com.pvpreview.tactics.TrainingRoutineManager.PLAN_MODES) {
+                    String ml = pm == PvPMode.CART_LT ? "Cart" : pm.getDisplayName();
+                    int gwGoal = sw(ml, 0.72f) + 8;
                     if (gxGoal + gwGoal > x + w - 8) break;
-                    boolean isSel = goal == activeGoal;
+                    boolean isSel = pm.name().equalsIgnoreCase(routine.modeId);
                     if (gyRow >= viewY && gyRow + 14 <= this.height - 8) {
-                        drawMinimalButton(g, gxGoal, gyRow, gwGoal, 14, goal.label, mouseX, mouseY, isSel,
+                        drawMinimalButton(g, gxGoal, gyRow, gwGoal, 14, ml, mouseX, mouseY, isSel,
                                 isSel ? McTheme.ACCENT_RED_BRIGHT : McTheme.TEXT_MUTED,
-                                () -> com.pvpreview.tactics.TrainingRoutineManager.selectGoal(cfg, allMatches, prefMode, goal));
+                                () -> com.pvpreview.tactics.TrainingRoutineManager.createCustomPlan(
+                                        cfg, allMatches, pm,
+                                        routine.startTier != null ? routine.startTier : stdTiers[2],
+                                        routine.goalTier != null ? routine.goalTier : stdTiers[7]));
                     }
                     gxGoal += gwGoal + 4;
                 }

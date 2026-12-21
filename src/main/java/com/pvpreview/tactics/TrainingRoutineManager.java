@@ -48,36 +48,28 @@ public final class TrainingRoutineManager {
         }
     }
 
-    public enum PlanGoal {
-        AUTO("AUTO", "Auto", null),
-        SPEARMACE("SPEARMACE", "SpearMace", PvPMode.SPEARMACE),
-        CART("CART", "Cart", PvPMode.CART_LT),
-        CRYSTAL("CRYSTAL", "Crystal", PvPMode.CRYSTAL),
-        SWORD("SWORD", "Sword", PvPMode.SWORD),
-        AXE("AXE", "Axe", PvPMode.AXE),
-        POT("POT", "Pot", PvPMode.NETHPOT);
+    public static final String[] TIERS = {
+            "LT5", "HT5", "LT4", "HT4", "LT3", "HT3", "LT2", "HT2", "LT1", "HT1"
+    };
 
-        public final String id;
-        public final String label;
-        public final PvPMode forcedMode;
+    public static final PvPMode[] PLAN_MODES = {
+            PvPMode.SPEARMACE, PvPMode.MACE, PvPMode.CART_LT, PvPMode.CRYSTAL,
+            PvPMode.SWORD, PvPMode.AXE, PvPMode.NETHPOT, PvPMode.UHC, PvPMode.SMP
+    };
 
-        PlanGoal(String id, String label, PvPMode forcedMode) {
-            this.id = id;
-            this.label = label;
-            this.forcedMode = forcedMode;
+    public static int tierIndex(String tier) {
+        if (tier == null) return 2; // LT4 default
+        for (int i = 0; i < TIERS.length; i++) {
+            if (TIERS[i].equalsIgnoreCase(tier.trim())) return i;
         }
-
-        public static PlanGoal fromId(String id) {
-            if (id == null || id.isBlank()) return AUTO;
-            for (PlanGoal g : values()) {
-                if (g.id.equalsIgnoreCase(id)) return g;
-            }
-            return AUTO;
-        }
+        return 2;
     }
 
     public static class TrainingRoutine {
         public String goalId;
+        public String startTier;
+        public String goalTier;
+        public boolean customPlan;
         public String modeId;
         public String modeName;
         public String tierPath;
@@ -113,14 +105,28 @@ public final class TrainingRoutineManager {
     }
 
     public static TrainingRoutine regenerate(ModConfig cfg, List<FightRecord> matches, PvPMode preferredMode) {
-        PlanGoal curGoal = (cfg != null && cfg.trainingRoutine != null)
-                ? PlanGoal.fromId(cfg.trainingRoutine.goalId) : PlanGoal.AUTO;
-        return selectGoal(cfg, matches, preferredMode, curGoal);
+        if (cfg != null && cfg.trainingRoutine != null && cfg.trainingRoutine.customPlan) {
+            PvPMode m = preferredMode;
+            try {
+                if (cfg.trainingRoutine.modeId != null) m = PvPMode.valueOf(cfg.trainingRoutine.modeId);
+            } catch (Exception ignored) {}
+            return createCustomPlan(cfg, matches, m != null ? m : PvPMode.SPEARMACE,
+                    cfg.trainingRoutine.startTier, cfg.trainingRoutine.goalTier);
+        }
+        TrainingRoutine r = generate(matches, preferredMode);
+        if (cfg != null) {
+            cfg.trainingRoutine = r;
+            cfg.save();
+        }
+        return r;
     }
 
-    public static TrainingRoutine selectGoal(ModConfig cfg, List<FightRecord> matches, PvPMode preferredMode, PlanGoal goal) {
-        PlanGoal g = goal != null ? goal : PlanGoal.AUTO;
-        TrainingRoutine r = generate(matches, g.forcedMode != null ? g.forcedMode : preferredMode, g);
+    public static TrainingRoutine createCustomPlan(ModConfig cfg, List<FightRecord> matches,
+                                                   PvPMode mode, String startTier, String goalTier) {
+        PvPMode m = mode != null ? mode : PvPMode.SPEARMACE;
+        int sIdx = Math.max(0, Math.min(TIERS.length - 2, tierIndex(startTier)));
+        int gIdx = Math.max(sIdx + 1, Math.min(TIERS.length - 1, tierIndex(goalTier)));
+        TrainingRoutine r = buildPlanForTierJump(matches, m, TIERS[sIdx], TIERS[gIdx], gIdx, true);
         if (cfg != null) {
             cfg.trainingRoutine = r;
             cfg.save();
@@ -129,25 +135,36 @@ public final class TrainingRoutineManager {
     }
 
     public static TrainingRoutine generate(List<FightRecord> matches, PvPMode preferredMode) {
-        return generate(matches, preferredMode, PlanGoal.AUTO);
-    }
-
-    public static TrainingRoutine generate(List<FightRecord> matches, PvPMode preferredMode, PlanGoal goal) {
-        PlanGoal g = goal != null ? goal : PlanGoal.AUTO;
-        PvPMode mode = g.forcedMode != null ? g.forcedMode : pickTargetMode(matches, preferredMode);
+        PvPMode mode = pickTargetMode(matches, preferredMode);
         TierEstimator.TierResult modeTier = TierEstimator.estimateForMode(matches, mode);
         TierEstimator.TierResult overallTier = TierEstimator.estimateOverall(matches);
         TierEstimator.TierResult cur = !"Unranked".equals(modeTier.label()) ? modeTier : overallTier;
-        String nextTier = TierEstimator.nextTierLabel(cur.label());
+        String startLabel = "Unranked".equals(cur.label()) ? "LT4" : cur.label();
+        String nextTier = TierEstimator.nextTierLabel(startLabel);
+        int gIdx = Math.max(tierIndex(startLabel) + 1, tierIndex(nextTier));
+        return buildPlanForTierJump(matches, mode, startLabel, TIERS[Math.min(TIERS.length - 1, gIdx)], gIdx, false);
+    }
 
+    private static TrainingRoutine buildPlanForTierJump(List<FightRecord> matches, PvPMode mode,
+                                                        String startTier, String goalTier, int goalIdx, boolean custom) {
         TrainingRoutine routine = new TrainingRoutine();
-        routine.goalId = g.id;
+        routine.customPlan = custom;
+        routine.startTier = startTier;
+        routine.goalTier = goalTier;
+        routine.goalId = mode.name();
         routine.modeId = mode.name();
         routine.modeName = mode.getDisplayName();
-        routine.tierPath = cur.label() + " -> " + nextTier;
+        routine.tierPath = startTier + " -> " + goalTier;
         routine.generatedAtMs = System.currentTimeMillis();
 
-        // Aggregate recent stats for this mode to pick the most relevant drills
+        // Scale drill volume & complexity to the selected goal tier
+        boolean highTier = goalIdx >= 7;                 // HT2, LT1, HT1
+        boolean midTier = goalIdx >= 4 && goalIdx < 7;   // LT3, HT3, LT2
+        int primaryReps = highTier ? 8 : (midTier ? 6 : 4);
+        int secondaryReps = highTier ? 6 : (midTier ? 5 : 3);
+        int duelTarget = highTier ? 5 : (midTier ? 3 : 2);
+
+        // Aggregate recent stats for this mode to enrich reasons
         double hitSum = 0, hitN = 0;
         double resetSum = 0, resetN = 0;
         int stunLand = 0, stunAtt = 0;
@@ -176,43 +193,77 @@ public final class TrainingRoutineManager {
 
         if (mode == PvPMode.SPEARMACE || mode == PvPMode.MACE) {
             String stunReason = stunAtt > 0
-                    ? String.format(Locale.ROOT, "Your stun slam rate is %.0f%% (%d/%d) — LT1/HT1 hits 60-75%%", (stunLand * 100.0) / stunAtt, stunLand, stunAtt)
-                    : "Core finisher for " + mode.getDisplayName() + " (LT1/HT1 converts 60-75%)";
-            routine.steps.add(new RoutineStep("DRILL", "stun_slam", "Land 5 Stun Slams in Practice", stunReason, 5));
-            routine.steps.add(new RoutineStep("DRILL", "lunge_swap", "Hit 4 Spear-to-Mace Swaps", "Builds fast mid-air swap timing under 180ms", 4));
-            routine.steps.add(new RoutineStep("MATCH", "", "Play 3 " + mode.getDisplayName() + " duels", "Apply your stun slam & swap timing against real opponents", 3));
+                    ? String.format(Locale.ROOT, "Your stun slam rate is %.0f%% (%d/%d) — %s needs clean air-breaks", (stunLand * 100.0) / stunAtt, stunLand, stunAtt, goalTier)
+                    : "Core finisher to climb from " + startTier + " to " + goalTier;
+            routine.steps.add(new RoutineStep("DRILL", "stun_slam", "Land " + primaryReps + " Stun Slams", stunReason, primaryReps));
+            if (mode == PvPMode.SPEARMACE || midTier || highTier) {
+                routine.steps.add(new RoutineStep("DRILL", "lunge_swap", "Hit " + secondaryReps + " Lunge Swaps",
+                        highTier ? "0-tick attribute swaps are mandatory at " + goalTier : "Builds fast spear-to-mace momentum chains", secondaryReps));
+            }
+            if (highTier) {
+                routine.steps.add(new RoutineStep("DRILL", "shield_stun", "Land " + secondaryReps + " Shield Stuns",
+                        "Punish grounded shield holds immediately between drops", secondaryReps));
+            }
+            routine.steps.add(new RoutineStep("MATCH", "", "Play " + duelTarget + " " + mode.getDisplayName() + " duels",
+                    "Convert your " + goalTier + " drill timing in live fights", duelTarget));
         } else if (mode == PvPMode.CART_HT || mode == PvPMode.CART_LT) {
             String cartReason = cartPlc > 0
-                    ? String.format(Locale.ROOT, "Cart detonation rate is %.0f%% (%d/%d) — LT1/HT1 hits 70-85%%", (cartDet * 100.0) / cartPlc, cartDet, cartPlc)
-                    : "Fast rail-to-cart-to-bow ignition is the #1 win condition in Cart";
-            routine.steps.add(new RoutineStep("DRILL", "xbow_cart", "Hit 5 Crossbow Cart detonations", cartReason, 5));
-            routine.steps.add(new RoutineStep("DRILL", "prerail", "Complete 4 Pre-Rail setups", "Cuts cart-to-bow ignition below 320ms", 4));
-            routine.steps.add(new RoutineStep("MATCH", "", "Play 3 " + mode.getDisplayName() + " duels", "Bring your ignition speed into live matches", 3));
+                    ? String.format(Locale.ROOT, "Cart detonation rate is %.0f%% (%d/%d) — tighten speed for %s", (cartDet * 100.0) / cartPlc, cartDet, cartPlc, goalTier)
+                    : "Fast rail-to-cart ignition is the #1 win condition for " + goalTier;
+            routine.steps.add(new RoutineStep("DRILL", "prerail", "Complete " + primaryReps + " Pre-Rail setups", cartReason, primaryReps));
+            routine.steps.add(new RoutineStep("DRILL", "instacart", "Land " + secondaryReps + " Instacarts",
+                    "Bow -> rail -> TNT cart ignition without telegraphing", secondaryReps));
+            if (midTier || highTier) {
+                routine.steps.add(new RoutineStep("DRILL", "xbow_cart", "Hit " + secondaryReps + " Xbow Carts",
+                        "Instant loaded-crossbow burst required at " + goalTier, secondaryReps));
+            }
+            routine.steps.add(new RoutineStep("MATCH", "", "Play " + duelTarget + " Cart duels",
+                    "Bring your ignition speed into live rounds", duelTarget));
         } else if (mode == PvPMode.CRYSTAL) {
             String crysReason = crysPlc > 0
-                    ? String.format(Locale.ROOT, "Crystal pop rate is %.0f%% (%d/%d) — tighten obby-to-pop speed", (crysDet * 100.0) / crysPlc, crysDet, crysPlc)
-                    : "Fast obby-to-crystal placement and pop speed";
-            routine.steps.add(new RoutineStep("DRILL", "crystal_combo", "Land 5 Crystal Combos", crysReason, 5));
-            routine.steps.add(new RoutineStep("DRILL", "anchor_bomb", "Land 4 Anchor Bombs", "Adds fast off-tempo burst pressure", 4));
-            routine.steps.add(new RoutineStep("MATCH", "", "Play 3 Crystal duels", "Test your pace and totem restock speed live", 3));
+                    ? String.format(Locale.ROOT, "Crystal pop rate is %.0f%% (%d/%d) — sharpen speed for %s", (crysDet * 100.0) / crysPlc, crysDet, crysPlc, goalTier)
+                    : "Foot-level obby into instant crystal pop for " + goalTier;
+            routine.steps.add(new RoutineStep("DRILL", "crystal_combo", "Land " + primaryReps + " Crystal Combos", crysReason, primaryReps));
+            routine.steps.add(new RoutineStep("DRILL", "anchor_bomb", "Land " + secondaryReps + " Anchor Bombs",
+                    highTier ? "Mix anchor pressure between crystal chains at " + goalTier : "Fast off-tempo burst pressure", secondaryReps));
+            if (highTier) {
+                routine.steps.add(new RoutineStep("DRILL", "hit_select", "Hit " + secondaryReps + " Hit Selects",
+                        "Control melee spacing before forcing pop windows", secondaryReps));
+            }
+            routine.steps.add(new RoutineStep("MATCH", "", "Play " + duelTarget + " Crystal duels",
+                    "Test your pop speed and totem restock live", duelTarget));
         } else if (mode == PvPMode.AXE || mode == PvPMode.UHC) {
-            routine.steps.add(new RoutineStep("DRILL", "shield_stun", "Land 5 Shield Stuns", "Clean axe double-taps win shield trades immediately", 5));
+            routine.steps.add(new RoutineStep("DRILL", "shield_stun", "Land " + primaryReps + " Shield Stuns",
+                    "Clean axe double-taps win shield trades up to " + goalTier, primaryReps));
             String moveReason = resetAvg >= 0
-                    ? String.format(Locale.ROOT, "Sprint resets at %.0f%% (LT1/HT1: 55-68%%)", resetAvg)
+                    ? String.format(Locale.ROOT, "Sprint resets at %.0f%% — push consistency for %s", resetAvg, goalTier)
                     : "Hold max reach and control knockback between cooldowns";
-            routine.steps.add(new RoutineStep("DRILL", "w_tap", "Land 5 W-Tap resets", moveReason, 5));
-            routine.steps.add(new RoutineStep("MATCH", "", "Play 3 " + mode.getDisplayName() + " duels", "Focus on punishing every shield disable", 3));
+            routine.steps.add(new RoutineStep("DRILL", "w_tap", "Land " + secondaryReps + " W-Taps", moveReason, secondaryReps));
+            if (midTier || highTier) {
+                routine.steps.add(new RoutineStep("DRILL", "jump_reset", "Hit " + secondaryReps + " Jump Resets",
+                        "Cut incoming knockback on hit tick at " + goalTier, secondaryReps));
+            }
+            routine.steps.add(new RoutineStep("MATCH", "", "Play " + duelTarget + " " + mode.getDisplayName() + " duels",
+                    "Focus on shield timing and clean crit windows", duelTarget));
         } else {
             // Sword, NethPot, DiaPot, SMP, Duel
             String wReason = resetAvg >= 0
-                    ? String.format(Locale.ROOT, "Sprint resets at %.0f%% — LT1/HT1 hits 55-68%%", resetAvg)
-                    : "Clean sprint resets hold combo spacing (LT1/HT1: 55-68%)";
-            String hitReason = hitAvg >= 0
-                    ? String.format(Locale.ROOT, "Hit confirm at %.0f%% — LT1/HT1 hits 74-82%%", hitAvg)
-                    : "Baiting the first hit steals trades against aggressive players";
-            routine.steps.add(new RoutineStep("DRILL", "w_tap", "Land 5 W-Tap resets", wReason, 5));
-            routine.steps.add(new RoutineStep("DRILL", "hit_select", "Land 4 Hit Selects", hitReason, 4));
-            routine.steps.add(new RoutineStep("MATCH", "", "Play 3 " + mode.getDisplayName() + " duels", "Focus on first-hit control and clean spacing", 3));
+                    ? String.format(Locale.ROOT, "Sprint resets at %.0f%% — push toward %s consistency", resetAvg, goalTier)
+                    : "Core spacing mechanic to climb from " + startTier + " to " + goalTier;
+            routine.steps.add(new RoutineStep("DRILL", "w_tap", "Land " + primaryReps + " W-Taps", wReason, primaryReps));
+            if (midTier || highTier) {
+                String hitReason = hitAvg >= 0
+                        ? String.format(Locale.ROOT, "Hit confirm at %.0f%% — bait first hit to steal combos for %s", hitAvg, goalTier)
+                        : "Steal combo priority against aggressive " + goalTier + " players";
+                routine.steps.add(new RoutineStep("DRILL", "hit_select", "Land " + secondaryReps + " Hit Selects", hitReason, secondaryReps));
+                routine.steps.add(new RoutineStep("DRILL", "jump_reset", "Hit " + secondaryReps + " Jump Resets",
+                        "Kill horizontal knockback on the hit tick", secondaryReps));
+            } else {
+                routine.steps.add(new RoutineStep("DRILL", "s_tap", "Land " + secondaryReps + " S-Taps",
+                        "Freeze momentum at max reach to hold combos", secondaryReps));
+            }
+            routine.steps.add(new RoutineStep("MATCH", "", "Play " + duelTarget + " " + mode.getDisplayName() + " duels",
+                    "Apply your " + goalTier + " drills in live fights", duelTarget));
         }
         return routine;
     }
