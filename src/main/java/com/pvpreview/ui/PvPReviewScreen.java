@@ -741,7 +741,7 @@ public class PvPReviewScreen extends Screen {
         drawScaledText(g, "Health timeline", innerX, y + 4, 0xFF71717A, false, 0.58f);
         int legX = innerX + sw("Health timeline", 0.58f) + 10;
         drawScaledText(g, "— You", legX, y + 4, 0xFFA1A1AA, false, 0.54f);
-        drawScaledText(g, "— " + McTheme.trimText(font, oppRaw, 48), legX + sw("— You", 0.54f) + 6, y + 4, 0xFF52525B, false, 0.54f);
+        drawScaledText(g, "— " + McTheme.trimText(font, oppRaw, 96), legX + sw("— You", 0.54f) + 6, y + 4, 0xFF52525B, false, 0.54f);
 
         String watchLbl = locked ? "Preview replay ›" : "Watch replay ›";
         int watchW = sw(watchLbl, 0.58f) + 4;

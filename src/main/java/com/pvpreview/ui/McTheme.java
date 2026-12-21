@@ -616,15 +616,14 @@ public final class McTheme {
             g.pose().popMatrix();
             return;
         }
-        // Distance-field anti-aliased segment (walk along major axis, shade only within halfW+1 band)
-        double len = Math.sqrt(lenSq);
-        int band = (int) Math.ceil(halfW + 1.2);
+        // Distance-field anti-aliased segment (walk along major axis, shade only within vertical/horizontal cross-section band)
+        int band = (int) Math.ceil(halfW * 1.5 + 1.5);
         if (Math.abs(dx) >= Math.abs(dy)) {
             if (px0 > px1) { double tx = px0; px0 = px1; px1 = tx; double ty = py0; py0 = py1; py1 = ty; dx = -dx; dy = -dy; }
             int xStart = (int) Math.floor(px0 - halfW);
             int xEnd = (int) Math.ceil(px1 + halfW);
             for (int px = xStart; px <= xEnd; px++) {
-                double t = Math.max(0.0, Math.min(1.0, ((px + 0.5 - px0) * dx) / lenSq));
+                double t = dx > 1e-6 ? Math.max(0.0, Math.min(1.0, (px + 0.5 - px0) / dx)) : 0.0;
                 double cy = py0 + t * dy;
                 int yMin = (int) Math.floor(cy) - band;
                 int yMax = (int) Math.ceil(cy) + band;
@@ -645,7 +644,7 @@ public final class McTheme {
             int yStart = (int) Math.floor(py0 - halfW);
             int yEnd = (int) Math.ceil(py1 + halfW);
             for (int py = yStart; py <= yEnd; py++) {
-                double t = Math.max(0.0, Math.min(1.0, ((py + 0.5 - py0) * dy) / lenSq));
+                double t = dy > 1e-6 ? Math.max(0.0, Math.min(1.0, (py + 0.5 - py0) / dy)) : 0.0;
                 double cx = px0 + t * dx;
                 int xMin = (int) Math.floor(cx) - band;
                 int xMax = (int) Math.ceil(cx) + band;
