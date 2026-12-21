@@ -2812,13 +2812,35 @@ public class PvPReviewScreen extends Screen {
             }
             drawScaledText(g, subTxt, sx, sy0 + 13, McTheme.STUDIO_TEXT_MUTED, false, 0.66f);
 
-            int newBtnW = sw("New plan", 0.68f) + 12;
+            int newBtnW = sw("Reset", 0.62f) + 12;
             if (sy0 + 2 >= contentY && sy0 + 18 <= this.height - 8) {
-                drawMinimalButton(g, sx + studioW - newBtnW, sy0 + 2, newBtnW, 15, "New plan", mouseX, mouseY, false,
-                        McTheme.STUDIO_TEXT_SECONDARY, () -> com.pvpreview.tactics.TrainingRoutineManager.regenerate(cfg, allMatches, prefMode));
+                drawStudioBtn(g, sx + studioW - newBtnW, sy0 + 2, newBtnW, 14, "Reset", 0.62f, mouseX, mouseY, false,
+                        () -> com.pvpreview.tactics.TrainingRoutineManager.regenerate(cfg, allMatches, prefMode));
             }
-            sy0 += 28;
-            g.fill(sx, sy0, sx + studioW, sy0 + 1, McTheme.STUDIO_BORDER);
+            sy0 += 25;
+
+            // Manual Goal / Plan selector (click any goal to switch training plan immediately)
+            com.pvpreview.tactics.TrainingRoutineManager.PlanGoal activeGoal =
+                    com.pvpreview.tactics.TrainingRoutineManager.PlanGoal.fromId(routine != null ? routine.goalId : null);
+            drawScaledText(g, "Goal", sx, sy0 + 2, McTheme.STUDIO_TEXT_DIM, false, 0.58f);
+            int gxGoal = sx + sw("Goal", 0.58f) + 10;
+            for (com.pvpreview.tactics.TrainingRoutineManager.PlanGoal goal : com.pvpreview.tactics.TrainingRoutineManager.PlanGoal.values()) {
+                int gwGoal = sw(goal.label, 0.60f) + 4;
+                if (gxGoal + gwGoal > sx + studioW) break;
+                boolean isSel = goal == activeGoal;
+                if (sy0 >= contentY && sy0 + 12 <= this.height - 8) {
+                    drawScaledLink(g, gxGoal, sy0, gwGoal, 11, goal.label, 0.60f, mouseX, mouseY,
+                            isSel ? McTheme.STUDIO_TEXT_BRIGHT : McTheme.STUDIO_TEXT_MUTED,
+                            McTheme.STUDIO_TEXT_BRIGHT,
+                            () -> com.pvpreview.tactics.TrainingRoutineManager.selectGoal(cfg, allMatches, prefMode, goal));
+                }
+                if (isSel) {
+                    McTheme.drawHairlineH(g, gxGoal + 2, sy0 + 10, gwGoal - 4, McTheme.STUDIO_TEXT_PRIMARY);
+                }
+                gxGoal += gwGoal + 8;
+            }
+            sy0 += 15;
+            McTheme.drawHairlineH(g, sx, sy0, studioW, McTheme.STUDIO_BORDER);
             sy0 += 8;
 
             if (needsActivationPrompt()) {
@@ -3059,13 +3081,13 @@ public class PvPReviewScreen extends Screen {
                 com.pvpreview.tactics.TrainingRoutineManager.getOrCreate(cfg, allMatches, prefMode);
         if (routine != null && routine.steps != null && !routine.steps.isEmpty()) {
             int stepRowH = 40;
-            int pathHeaderH = 26;
+            int pathHeaderH = 44;
             int pathCardH = pathHeaderH + routine.steps.size() * stepRowH + 8;
             if (y + pathCardH >= viewY && y <= this.height) {
                 McTheme.drawInsetSlot(g, x, y, w, pathCardH, 0xFF0E0E14);
                 g.fill(x + 1, y + 1, x + w - 1, y + 2, 0x88E5192B);
 
-                // Header row: title + tier path + progress pill + New Plan button
+                // Header row: title + tier path + progress pill + Reset button
                 String pathTitle = "TRAINING PATH · " + (routine.modeName != null ? routine.modeName : "PvP");
                 McTheme.drawText(g, font, pathTitle, x + 12, y + 8, McTheme.TEXT_WHITE, true);
                 int tierX = x + 12 + McTheme.textWidth(font, pathTitle) + 8;
@@ -3077,7 +3099,7 @@ public class PvPReviewScreen extends Screen {
                 int totCnt = routine.steps.size();
                 String doneBadge = doneCnt + "/" + totCnt + " Done";
                 int dbW = McTheme.textWidth(font, doneBadge) + 10;
-                int newBtnW = 62;
+                int newBtnW = 54;
                 int newBtnX = x + w - newBtnW - 8;
                 int dbX = newBtnX - dbW - 6;
                 int dbCol = routine.isAllDone() ? 0xFF4ADE80 : McTheme.TEXT_LIGHT;
@@ -3086,8 +3108,26 @@ public class PvPReviewScreen extends Screen {
                 McTheme.drawText(g, font, doneBadge, dbX + 5, y + 9, dbCol, false);
 
                 if (y + 5 >= viewY && y + 21 <= this.height - 8) {
-                    drawMinimalButton(g, newBtnX, y + 5, newBtnW, 16, "New Plan", mouseX, mouseY, false,
+                    drawMinimalButton(g, newBtnX, y + 5, newBtnW, 16, "Reset", mouseX, mouseY, false,
                             McTheme.TEXT_LIGHT, () -> com.pvpreview.tactics.TrainingRoutineManager.regenerate(cfg, allMatches, prefMode));
+                }
+
+                // Manual Goal selector strip
+                com.pvpreview.tactics.TrainingRoutineManager.PlanGoal activeGoal =
+                        com.pvpreview.tactics.TrainingRoutineManager.PlanGoal.fromId(routine.goalId);
+                int gyRow = y + 24;
+                drawScaledText(g, "Goal:", x + 12, gyRow + 3, McTheme.TEXT_DIM, false, 0.72f);
+                int gxGoal = x + 12 + sw("Goal:", 0.72f) + 6;
+                for (com.pvpreview.tactics.TrainingRoutineManager.PlanGoal goal : com.pvpreview.tactics.TrainingRoutineManager.PlanGoal.values()) {
+                    int gwGoal = sw(goal.label, 0.72f) + 10;
+                    if (gxGoal + gwGoal > x + w - 8) break;
+                    boolean isSel = goal == activeGoal;
+                    if (gyRow >= viewY && gyRow + 14 <= this.height - 8) {
+                        drawMinimalButton(g, gxGoal, gyRow, gwGoal, 14, goal.label, mouseX, mouseY, isSel,
+                                isSel ? McTheme.ACCENT_RED_BRIGHT : McTheme.TEXT_MUTED,
+                                () -> com.pvpreview.tactics.TrainingRoutineManager.selectGoal(cfg, allMatches, prefMode, goal));
+                    }
+                    gxGoal += gwGoal + 4;
                 }
 
                 // Determine the first incomplete step ("next up")
@@ -6054,7 +6094,7 @@ public class PvPReviewScreen extends Screen {
         long now = System.nanoTime();
         double dt = lastScrollAnimNs == 0L ? 0.016 : Math.max(0.001, Math.min(0.05, (now - lastScrollAnimNs) / 1_000_000_000.0));
         lastScrollAnimNs = now;
-        double k = 1.0 - Math.exp(-16.0 * dt);
+        double k = 1.0 - Math.exp(-26.0 * dt);
 
         sidebarScroll = advanceScroll(sidebarScroll, sidebarMaxScroll, k, 0);
         bulletsScroll = advanceScroll(bulletsScroll, bulletsMaxScroll, k, 1);
@@ -6109,23 +6149,23 @@ public class PvPReviewScreen extends Screen {
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (showCapes) {
             if (cosmeticsTab == 0 && capeListMaxScroll > 0) {
-                double delta = -scrollY * 30.0;
+                double delta = -scrollY * 46.0;
                 capeListScrollTarget = Math.max(0.0, Math.min(capeListMaxScroll, capeListScrollTarget + delta));
             } else if ((cosmeticsTab == 1 || cosmeticsTab == 2) && fxListMaxScroll > 0) {
-                double delta = -scrollY * 30.0;
+                double delta = -scrollY * 46.0;
                 fxListScrollTarget = Math.max(0.0, Math.min(fxListMaxScroll, fxListScrollTarget + delta));
             }
             return true;
         }
         if (showSettings) {
             if (settingsMaxScroll > 0) {
-                double delta = -scrollY * 30.0;
+                double delta = -scrollY * 46.0;
                 settingsScrollTarget = Math.max(0.0, Math.min(settingsMaxScroll, settingsScrollTarget + delta));
             }
             return true;
         }
         if (shouldShowLifetimeCongrats()) return true;
-        double delta = -scrollY * 34.0;
+        double delta = -scrollY * 52.0;
 
         // 1. Left Matches sidebar (Studio rail spans full height)
         if (mouseX >= 0 && mouseX < sideW && (McTheme.isStudio() || mouseY >= topBarH)) {

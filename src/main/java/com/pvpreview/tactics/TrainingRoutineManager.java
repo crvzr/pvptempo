@@ -48,7 +48,36 @@ public final class TrainingRoutineManager {
         }
     }
 
+    public enum PlanGoal {
+        AUTO("AUTO", "Auto", null),
+        SPEARMACE("SPEARMACE", "SpearMace", PvPMode.SPEARMACE),
+        CART("CART", "Cart", PvPMode.CART_LT),
+        CRYSTAL("CRYSTAL", "Crystal", PvPMode.CRYSTAL),
+        SWORD("SWORD", "Sword", PvPMode.SWORD),
+        AXE("AXE", "Axe", PvPMode.AXE),
+        POT("POT", "Pot", PvPMode.NETHPOT);
+
+        public final String id;
+        public final String label;
+        public final PvPMode forcedMode;
+
+        PlanGoal(String id, String label, PvPMode forcedMode) {
+            this.id = id;
+            this.label = label;
+            this.forcedMode = forcedMode;
+        }
+
+        public static PlanGoal fromId(String id) {
+            if (id == null || id.isBlank()) return AUTO;
+            for (PlanGoal g : values()) {
+                if (g.id.equalsIgnoreCase(id)) return g;
+            }
+            return AUTO;
+        }
+    }
+
     public static class TrainingRoutine {
+        public String goalId;
         public String modeId;
         public String modeName;
         public String tierPath;
@@ -84,7 +113,14 @@ public final class TrainingRoutineManager {
     }
 
     public static TrainingRoutine regenerate(ModConfig cfg, List<FightRecord> matches, PvPMode preferredMode) {
-        TrainingRoutine r = generate(matches, preferredMode);
+        PlanGoal curGoal = (cfg != null && cfg.trainingRoutine != null)
+                ? PlanGoal.fromId(cfg.trainingRoutine.goalId) : PlanGoal.AUTO;
+        return selectGoal(cfg, matches, preferredMode, curGoal);
+    }
+
+    public static TrainingRoutine selectGoal(ModConfig cfg, List<FightRecord> matches, PvPMode preferredMode, PlanGoal goal) {
+        PlanGoal g = goal != null ? goal : PlanGoal.AUTO;
+        TrainingRoutine r = generate(matches, g.forcedMode != null ? g.forcedMode : preferredMode, g);
         if (cfg != null) {
             cfg.trainingRoutine = r;
             cfg.save();
@@ -93,13 +129,19 @@ public final class TrainingRoutineManager {
     }
 
     public static TrainingRoutine generate(List<FightRecord> matches, PvPMode preferredMode) {
-        PvPMode mode = pickTargetMode(matches, preferredMode);
+        return generate(matches, preferredMode, PlanGoal.AUTO);
+    }
+
+    public static TrainingRoutine generate(List<FightRecord> matches, PvPMode preferredMode, PlanGoal goal) {
+        PlanGoal g = goal != null ? goal : PlanGoal.AUTO;
+        PvPMode mode = g.forcedMode != null ? g.forcedMode : pickTargetMode(matches, preferredMode);
         TierEstimator.TierResult modeTier = TierEstimator.estimateForMode(matches, mode);
         TierEstimator.TierResult overallTier = TierEstimator.estimateOverall(matches);
         TierEstimator.TierResult cur = !"Unranked".equals(modeTier.label()) ? modeTier : overallTier;
         String nextTier = TierEstimator.nextTierLabel(cur.label());
 
         TrainingRoutine routine = new TrainingRoutine();
+        routine.goalId = g.id;
         routine.modeId = mode.name();
         routine.modeName = mode.getDisplayName();
         routine.tierPath = cur.label() + " -> " + nextTier;
