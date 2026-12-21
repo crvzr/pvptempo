@@ -128,6 +128,7 @@ public class PvPReviewScreen extends Screen {
     private PvPMode planDraftMode = PvPMode.SPEARMACE;
     private int planDraftStartIdx = 2; // LT4
     private int planDraftGoalIdx = 7;  // HT2
+    private int viewedPlanDay = -1;    // -1 = active day
 
     // Fullscreen layout geometry
     private static final float UI_FONT = 0.80f;
@@ -2822,12 +2823,19 @@ public class PvPReviewScreen extends Screen {
 
             if (!planBuilderOpen) {
                 boolean hasCustom = routine != null && routine.customPlan;
+                int totalD = (routine != null && routine.days != null && !routine.days.isEmpty()) ? routine.days.size() : 1;
+                int curD = routine != null ? Math.max(1, Math.min(totalD, routine.currentDay)) : 1;
+                int doneD = routine != null ? routine.completedDaysCount() : 0;
+                com.pvpreview.tactics.TrainingRoutineManager.TrainingDay activeDayObj = routine != null ? routine.activeDay() : null;
+                String phaseTxt = (activeDayObj != null && activeDayObj.phase != null) ? (" · " + activeDayObj.phase) : "";
                 String bTitle = hasCustom
-                        ? ((routine.modeName != null ? routine.modeName : "PvP") + " Plan · " + (routine.startTier != null ? routine.startTier : "LT4") + " to " + (routine.goalTier != null ? routine.goalTier : "HT2"))
+                        ? ((routine.modeName != null ? routine.modeName : "PvP") + " · "
+                        + (routine.startTier != null ? routine.startTier : "LT4") + " to " + (routine.goalTier != null ? routine.goalTier : "HT2")
+                        + " · " + totalD + "-Day Plan")
                         : "Create a Practice Plan";
-                String bSub = hasCustom && routine.steps != null
-                        ? (routine.completedCount() + " of " + routine.steps.size() + " steps complete · tailored tech for your tier goal")
-                        : "Pick your gamemode, starting tier, and goal tier to get tailored tech.";
+                String bSub = hasCustom
+                        ? ("Day " + curD + " of " + totalD + phaseTxt + " · " + doneD + "/" + totalD + " days done")
+                        : "Pick your gamemode, starting tier, and goal tier for a multi-week daily plan.";
                 drawScaledText(g, McTheme.trimText(font, bTitle, (int) ((studioW - 96) / 0.78f)), sx + 10, sy0 + 7, McTheme.STUDIO_TEXT_BRIGHT, false, 0.78f);
                 drawScaledText(g, McTheme.trimText(font, bSub, (int) ((studioW - 96) / 0.58f)), sx + 10, sy0 + 19, McTheme.STUDIO_TEXT_MUTED, false, 0.58f);
 
@@ -2918,16 +2926,19 @@ public class PvPReviewScreen extends Screen {
                     gx2 += tw + 5;
                 }
 
-                // Row 4: Summary + Build Plan button
+                // Row 4: Summary (with recommended multi-week length) + Build Plan button
                 int row4Y = sy0 + 71;
+                int draftDays = com.pvpreview.tactics.TrainingRoutineManager.recommendedDaysForGap(planDraftStartIdx, planDraftGoalIdx);
                 String previewTxt = (planDraftMode == PvPMode.CART_LT ? "Cart" : planDraftMode.getDisplayName())
-                        + " · " + tiers[planDraftStartIdx] + " to " + tiers[planDraftGoalIdx];
+                        + " · " + tiers[planDraftStartIdx] + " to " + tiers[planDraftGoalIdx]
+                        + " · " + draftDays + "-day daily program";
                 drawScaledText(g, previewTxt, sx + 10, row4Y + 4, McTheme.STUDIO_TEXT_SECONDARY, false, 0.60f);
                 int buildW = sw("Build plan", 0.60f) + 14;
                 if (row4Y >= sheetY && row4Y + 15 <= sViewBot) {
                     drawStudioBtn(g, sx + studioW - buildW - 10, row4Y, buildW, 14, "Build plan", 0.60f, mouseX, mouseY, true, () -> {
                         com.pvpreview.tactics.TrainingRoutineManager.createCustomPlan(
                                 cfg, allMatches, planDraftMode, tiers[planDraftStartIdx], tiers[planDraftGoalIdx]);
+                        viewedPlanDay = -1;
                         planBuilderOpen = false;
                     });
                 }
@@ -2957,78 +2968,132 @@ public class PvPReviewScreen extends Screen {
                 sy0 += cardH + 10;
             }
 
-            // Active Plan Steps (clearly belonging to the Plan section)
-            if (routine != null && routine.steps != null && !routine.steps.isEmpty()) {
-                drawScaledText(g, "YOUR PLAN STEPS", sx, sy0, McTheme.STUDIO_TEXT_DIM, false, 0.56f);
-                int resetW = sw("Reset", 0.56f) + 6;
-                if (sy0 >= sheetY && sy0 + 10 <= sViewBot) {
-                    drawScaledLink(g, sx + studioW - resetW, sy0 - 1, resetW, 10, "Reset", 0.56f, mouseX, mouseY,
-                            McTheme.STUDIO_TEXT_DIM, McTheme.STUDIO_TEXT_BRIGHT,
-                            () -> com.pvpreview.tactics.TrainingRoutineManager.regenerate(cfg, allMatches, prefMode));
-                }
-                sy0 += 11;
+            // Daily Schedule Header + Day Navigator + Daily Steps
+            if (routine != null) {
+                int totalDays = (routine.days != null && !routine.days.isEmpty()) ? routine.days.size() : 1;
+                int activeDayNum = Math.max(1, Math.min(totalDays, routine.currentDay));
+                int showDayNum = viewedPlanDay < 1 ? activeDayNum : Math.max(1, Math.min(totalDays, viewedPlanDay));
+                com.pvpreview.tactics.TrainingRoutineManager.TrainingDay showDay = routine.dayAt(showDayNum);
+                List<com.pvpreview.tactics.TrainingRoutineManager.RoutineStep> daySteps =
+                        (showDay != null && showDay.steps != null) ? showDay.steps : routine.steps;
 
-                int nextIdx = -1;
-                for (int si = 0; si < routine.steps.size(); si++) {
-                    if (!routine.steps.get(si).completed) { nextIdx = si; break; }
-                }
-                for (int si = 0; si < routine.steps.size(); si++) {
-                    com.pvpreview.tactics.TrainingRoutineManager.RoutineStep st = routine.steps.get(si);
-                    boolean isDone = st.completed;
-                    boolean isNext = (si == nextIdx);
-                    boolean isDrill = "DRILL".equals(st.type) && st.tacticId != null && !st.tacticId.isBlank();
-                    boolean isActiveDrill = isDrill && st.tacticId.equals(activeId);
-                    boolean showBar = !isDone && (isActiveDrill || isNext);
-                    int rowH = showBar ? 31 : 25;
+                if (daySteps != null && !daySteps.isEmpty()) {
+                    boolean isCurrentDay = (showDayNum == activeDayNum);
+                    boolean isFutureDay = (showDayNum > activeDayNum);
+                    String dayHeader = "DAY " + showDayNum + " OF " + totalDays
+                            + (showDay != null && showDay.focusTitle != null ? (" · " + showDay.focusTitle.toUpperCase(Locale.ROOT)) : "");
+                    drawScaledText(g, McTheme.trimText(font, dayHeader, (int) ((studioW - 108) / 0.56f)), sx, sy0 + 1,
+                            isCurrentDay ? McTheme.STUDIO_TEXT_SECONDARY : McTheme.STUDIO_TEXT_DIM, false, 0.56f);
 
-                    int rightReserve = 78;
-                    int maxTxtW = Math.max(80, studioW - rightReserve);
-                    int titleCol = isDone ? McTheme.STUDIO_TEXT_MUTED : (isActiveDrill || isNext ? McTheme.STUDIO_TEXT_BRIGHT : 0xFFD4D4D8);
-                    drawScaledText(g, McTheme.trimText(font, st.title, (int) (maxTxtW / 0.70f)), sx, sy0 + 3, titleCol, false, 0.70f);
-                    if (st.reason != null && !st.reason.isBlank()) {
-                        int subCol = isDone ? McTheme.STUDIO_TEXT_DIM : (isActiveDrill || isNext ? 0xFF8A8A93 : McTheme.STUDIO_TEXT_MUTED);
-                        drawScaledText(g, McTheme.trimText(font, st.reason, (int) (maxTxtW / 0.58f)), sx, sy0 + 12, subCol, false, 0.58f);
+                    // Right controls: ‹  Today  ›  Reset
+                    int rCur = sx + studioW;
+                    int resetW = sw("Reset", 0.56f) + 6;
+                    rCur -= resetW;
+                    if (sy0 >= sheetY && sy0 + 11 <= sViewBot) {
+                        drawScaledLink(g, rCur, sy0 - 1, resetW, 10, "Reset", 0.56f, mouseX, mouseY,
+                                McTheme.STUDIO_TEXT_DIM, McTheme.STUDIO_TEXT_BRIGHT, () -> {
+                                    com.pvpreview.tactics.TrainingRoutineManager.regenerate(cfg, allMatches, prefMode);
+                                    viewedPlanDay = -1;
+                                });
                     }
-                    if (showBar) {
-                        int barW = Math.min(140, maxTxtW);
-                        g.fill(sx, sy0 + 23, sx + barW, sy0 + 25, 0xFF1E1E22);
-                        float pct = Math.min(1.0f, st.target > 0 ? (float) st.progress / st.target : 0f);
-                        int fillW = Math.max(4, Math.round(barW * pct));
-                        g.fill(sx, sy0 + 23, sx + fillW, sy0 + 25, McTheme.STUDIO_TEXT_PRIMARY);
+                    rCur -= 8;
+                    if (totalDays > 1) {
+                        int nextW = 12;
+                        rCur -= nextW;
+                        if (showDayNum < totalDays && sy0 >= sheetY && sy0 + 11 <= sViewBot) {
+                            final int nextD = showDayNum + 1;
+                            drawScaledLink(g, rCur, sy0 - 1, nextW, 10, "›", 0.64f, mouseX, mouseY,
+                                    McTheme.STUDIO_TEXT_MUTED, McTheme.STUDIO_TEXT_BRIGHT, () -> viewedPlanDay = nextD);
+                        } else {
+                            drawScaledText(g, "›", rCur + 4, sy0, 0xFF2A2A30, false, 0.64f);
+                        }
+                        String dayStatus = isCurrentDay ? "Today" : (isFutureDay ? "Upcoming" : "Done");
+                        int dsW = sw(dayStatus, 0.56f) + 6;
+                        rCur -= dsW;
+                        if (!isCurrentDay && sy0 >= sheetY && sy0 + 11 <= sViewBot) {
+                            drawScaledLink(g, rCur, sy0 - 1, dsW, 10, dayStatus, 0.56f, mouseX, mouseY,
+                                    isFutureDay ? McTheme.STUDIO_TEXT_DIM : McTheme.STUDIO_WIN, McTheme.STUDIO_TEXT_BRIGHT,
+                                    () -> viewedPlanDay = -1);
+                        } else {
+                            drawScaledText(g, dayStatus, rCur + 3, sy0 + 1, McTheme.STUDIO_TEXT_BRIGHT, false, 0.56f);
+                        }
+                        int prevW = 12;
+                        rCur -= prevW;
+                        if (showDayNum > 1 && sy0 >= sheetY && sy0 + 11 <= sViewBot) {
+                            final int prevD = showDayNum - 1;
+                            drawScaledLink(g, rCur, sy0 - 1, prevW, 10, "‹", 0.64f, mouseX, mouseY,
+                                    McTheme.STUDIO_TEXT_MUTED, McTheme.STUDIO_TEXT_BRIGHT, () -> viewedPlanDay = prevD);
+                        } else {
+                            drawScaledText(g, "‹", rCur + 4, sy0, 0xFF2A2A30, false, 0.64f);
+                        }
                     }
+                    sy0 += 12;
 
-                    String pTxt = st.progress + "/" + st.target;
-                    int pW = sw(pTxt, 0.60f);
-                    int actW = 36;
-                    int actX = sx + studioW - actW;
-                    int actY = sy0 + 5;
-                    drawScaledText(g, pTxt, actX - pW - 8, sy0 + 8,
-                            isDone ? McTheme.STUDIO_TEXT_DIM : (isActiveDrill || isNext ? McTheme.STUDIO_TEXT_SECONDARY : McTheme.STUDIO_TEXT_DIM),
-                            false, 0.60f);
+                    int nextIdx = -1;
+                    for (int si = 0; si < daySteps.size(); si++) {
+                        if (!daySteps.get(si).completed) { nextIdx = si; break; }
+                    }
+                    for (int si = 0; si < daySteps.size(); si++) {
+                        com.pvpreview.tactics.TrainingRoutineManager.RoutineStep st = daySteps.get(si);
+                        boolean isDone = st.completed;
+                        boolean isNext = isCurrentDay && (si == nextIdx);
+                        boolean isDrill = "DRILL".equals(st.type) && st.tacticId != null && !st.tacticId.isBlank();
+                        boolean isActiveDrill = isCurrentDay && isDrill && st.tacticId.equals(activeId);
+                        boolean showBar = isCurrentDay && !isDone && (isActiveDrill || isNext);
+                        int rowH = showBar ? 31 : 25;
 
-                    if (isDone) {
-                        int dw = sw("Done", 0.60f);
-                        drawScaledText(g, "Done", sx + studioW - dw, sy0 + 8, McTheme.STUDIO_WIN, false, 0.60f);
-                    } else if (isDrill && !needsActivationPrompt() && actY >= sheetY && actY + 14 <= sViewBot) {
-                        final String tid = st.tacticId;
-                        drawStudioBtn(g, actX, actY, actW, 14, isActiveDrill ? "Active" : "Start", 0.58f, mouseX, mouseY, isActiveDrill, () -> {
-                            if (cfg != null) {
-                                cfg.activeTrainingTactic = isActiveDrill ? "" : tid;
-                                if (!isActiveDrill && Minecraft.getInstance().isLocalServer()) {
-                                    cfg.trackMobsForTesting = true;
+                        int rightReserve = 78;
+                        int maxTxtW = Math.max(80, studioW - rightReserve);
+                        int titleCol = isDone ? McTheme.STUDIO_TEXT_MUTED : (isFutureDay ? 0xFFA1A1AA : (isActiveDrill || isNext ? McTheme.STUDIO_TEXT_BRIGHT : 0xFFD4D4D8));
+                        drawScaledText(g, McTheme.trimText(font, st.title, (int) (maxTxtW / 0.70f)), sx, sy0 + 3, titleCol, false, 0.70f);
+                        if (st.reason != null && !st.reason.isBlank()) {
+                            int subCol = isDone || isFutureDay ? McTheme.STUDIO_TEXT_DIM : (isActiveDrill || isNext ? 0xFF8A8A93 : McTheme.STUDIO_TEXT_MUTED);
+                            drawScaledText(g, McTheme.trimText(font, st.reason, (int) (maxTxtW / 0.58f)), sx, sy0 + 12, subCol, false, 0.58f);
+                        }
+                        if (showBar) {
+                            int barW = Math.min(140, maxTxtW);
+                            g.fill(sx, sy0 + 23, sx + barW, sy0 + 25, 0xFF1E1E22);
+                            float pct = Math.min(1.0f, st.target > 0 ? (float) st.progress / st.target : 0f);
+                            int fillW = Math.max(4, Math.round(barW * pct));
+                            g.fill(sx, sy0 + 23, sx + fillW, sy0 + 25, McTheme.STUDIO_TEXT_PRIMARY);
+                        }
+
+                        String pTxt = st.progress + "/" + st.target;
+                        int pW = sw(pTxt, 0.60f);
+                        int actW = 36;
+                        int actX = sx + studioW - actW;
+                        int actY = sy0 + 5;
+                        drawScaledText(g, pTxt, actX - pW - 8, sy0 + 8,
+                                isDone || isFutureDay ? McTheme.STUDIO_TEXT_DIM : (isActiveDrill || isNext ? McTheme.STUDIO_TEXT_SECONDARY : McTheme.STUDIO_TEXT_DIM),
+                                false, 0.60f);
+
+                        if (isDone) {
+                            int dw = sw("Done", 0.60f);
+                            drawScaledText(g, "Done", sx + studioW - dw, sy0 + 8, McTheme.STUDIO_WIN, false, 0.60f);
+                        } else if (isFutureDay) {
+                            int lw = sw("Day " + showDayNum, 0.58f);
+                            drawScaledText(g, "Day " + showDayNum, sx + studioW - lw, sy0 + 8, McTheme.STUDIO_TEXT_DIM, false, 0.58f);
+                        } else if (isDrill && !needsActivationPrompt() && actY >= sheetY && actY + 14 <= sViewBot) {
+                            final String tid = st.tacticId;
+                            drawStudioBtn(g, actX, actY, actW, 14, isActiveDrill ? "Active" : "Start", 0.58f, mouseX, mouseY, isActiveDrill, () -> {
+                                if (cfg != null) {
+                                    cfg.activeTrainingTactic = isActiveDrill ? "" : tid;
+                                    if (!isActiveDrill && Minecraft.getInstance().isLocalServer()) {
+                                        cfg.trackMobsForTesting = true;
+                                    }
+                                    cfg.save();
+                                    com.pvpreview.tactics.TacticCatalog.resetStreak();
                                 }
-                                cfg.save();
-                                com.pvpreview.tactics.TacticCatalog.resetStreak();
-                            }
-                        });
-                    } else {
-                        String tag = isDrill ? "Pro" : "Duels";
-                        int tw2 = sw(tag, 0.60f);
-                        drawScaledText(g, tag, sx + studioW - tw2, sy0 + 8, McTheme.STUDIO_TEXT_DIM, false, 0.60f);
-                    }
+                            });
+                        } else {
+                            String tag = isDrill ? "Pro" : "Duels";
+                            int tw2 = sw(tag, 0.60f);
+                            drawScaledText(g, tag, sx + studioW - tw2, sy0 + 8, McTheme.STUDIO_TEXT_DIM, false, 0.60f);
+                        }
 
-                    McTheme.drawHairlineH(g, sx, sy0 + rowH - 1, studioW, 0xFF18181B);
-                    sy0 += rowH;
+                        McTheme.drawHairlineH(g, sx, sy0 + rowH - 1, studioW, 0xFF18181B);
+                        sy0 += rowH;
+                    }
                 }
             }
 
