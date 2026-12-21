@@ -507,8 +507,15 @@ public final class TrainingRoutineManager {
             }
         }
 
+        boolean wasActiveDrill = step.tacticId != null && !step.tacticId.isBlank()
+                && step.tacticId.equals(cfg.activeTrainingTactic);
+
         String msg;
         if (nextStep == null) {
+            if (wasActiveDrill) {
+                cfg.activeTrainingTactic = "";
+                TacticCatalog.resetStreak();
+            }
             if (activeDay != null) {
                 activeDay.completed = true;
                 int totalDays = Math.max(1, routine.days != null ? routine.days.size() : routine.totalDays);
@@ -530,9 +537,14 @@ public final class TrainingRoutineManager {
                 msg = "§8[§cTempo Practice§8] §a✔ Routine complete! §7Open §f; → Practice §7for your next plan.";
             }
         } else {
-            if ("DRILL".equals(nextStep.type) && nextStep.tacticId != null && !nextStep.tacticId.isBlank()
-                    && step.tacticId != null && step.tacticId.equals(cfg.activeTrainingTactic)) {
-                cfg.activeTrainingTactic = nextStep.tacticId;
+            if (wasActiveDrill) {
+                if ("DRILL".equals(nextStep.type) && nextStep.tacticId != null && !nextStep.tacticId.isBlank()) {
+                    cfg.activeTrainingTactic = nextStep.tacticId;
+                } else {
+                    // Next step is a match/non-drill step — stop firing drill chat feedback
+                    cfg.activeTrainingTactic = "";
+                }
+                TacticCatalog.resetStreak();
             }
             String dayTag = activeDay != null ? ("Day " + activeDay.dayNumber + " · ") : "";
             msg = "§8[§cTempo Practice§8] §a✔ " + dayTag + "Step " + (stepIdx + 1) + "/" + total + " done: §f" + step.title
