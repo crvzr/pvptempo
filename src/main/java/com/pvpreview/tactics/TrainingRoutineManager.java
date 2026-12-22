@@ -43,8 +43,7 @@ public final class TrainingRoutineManager {
         }
 
         public int completionThreshold() {
-            // Completing the target or >=80% of it (e.g. 4/5, 3/4) counts as done
-            return target >= 4 ? (int) Math.ceil(target * 0.8) : target;
+            return target;
         }
     }
 
