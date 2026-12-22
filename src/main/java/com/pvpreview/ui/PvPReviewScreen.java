@@ -248,10 +248,9 @@ public class PvPReviewScreen extends Screen {
     }
 
     private boolean needsActivationPrompt() {
-        ModConfig cfg = PvPReviewClient.getConfig();
-        if (cfg == null) return false;
-        if (PvPReviewClient.getCoachService().hasActivePro(cfg)) return false;
-        return !cfg.isTrialActive();
+        // Core PvP features (HUD, Health Timeline, Replays, Practice Plans, capped AI Coach) are free forever.
+        // Paid cosmetics (Capes, Kill Effects, Totem Effects) are gated in TempoCosmeticsManager.
+        return false;
     }
 
     private static String buildTrialEndedLine(ModConfig cfg) {
