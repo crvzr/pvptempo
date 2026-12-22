@@ -86,6 +86,12 @@ public class CombatTracker {
     private long lastWindChargeMs = 0;
     private long lastReplaySampleMs = 0;
     private boolean prevShieldOnCooldown = false;
+    private long lastAxeSwingOnBlockingOppMs = 0L;
+    private long lastShieldDisableDealtMs = 0L;
+
+    private static boolean isRaisingShield(LivingEntity e) {
+        return e != null && (e.isBlocking() || (e.isUsingItem() && e.getUseItem().is(Items.SHIELD)));
+    }
     private boolean wasChargingSpear = false;
     private String prevStrafeDir = "NONE";
 
@@ -317,8 +323,11 @@ public class CombatTracker {
         if (player.isSprinting() && hitEntity != null) {
             lastSprintHitMs = now;
         }
-        boolean targetBlocking = hitEntity != null && hitEntity.isBlocking();
+        boolean targetBlocking = isRaisingShield(hitEntity) || (hitEntity == null && opp != null && opp.distanceTo(player) <= 4.2 && isRaisingShield(opp));
         boolean airborne = !player.onGround() || fallHeight >= 0.6;
+        if (isAxe && targetBlocking) {
+            lastAxeSwingOnBlockingOppMs = now;
+        }
 
         // Rising jump swing detection (swung while going UP instead of waiting for falling crit arc)
         if (!player.onGround() && player.getDeltaMovement().y > 0.05 && hitEntity != null && !isMace) {
@@ -571,7 +580,9 @@ public class CombatTracker {
                 CombatEvent ev = new CombatEvent(CombatEventType.SHIELD_DISABLE, relMs, "Your Shield was disabled");
                 ev.byOpponent = true;
                 addEvent(ev);
-            } else {
+            } else if ((now - lastShieldDisableDealtMs) > 600L) {
+                lastShieldDisableDealtMs = now;
+                lastAxeSwingOnBlockingOppMs = 0L;
                 m.shieldDisablesDealt++;
                 drillEngine.onShieldDisabled(mc, config.activeTrainingTactic);
                 pendingShieldFollowupMs = now;
@@ -1292,6 +1303,25 @@ public class CombatTracker {
             }
         }
         prevShieldOnCooldown = shieldCdNow;
+
+        // Backup check for opponent shield disable (many PvP servers don't broadcast entity event 30 for opponents)
+        if (opp != null && lastAxeSwingOnBlockingOppMs > 0L) {
+            long sinceAxeShield = now - lastAxeSwingOnBlockingOppMs;
+            if (sinceAxeShield > 450L) {
+                lastAxeSwingOnBlockingOppMs = 0L;
+            } else if (!isRaisingShield(opp) && (now - lastShieldDisableDealtMs) > 600L) {
+                lastShieldDisableDealtMs = now;
+                lastAxeSwingOnBlockingOppMs = 0L;
+                m.shieldDisablesDealt++;
+                drillEngine.onShieldDisabled(mc, config.activeTrainingTactic);
+                pendingShieldFollowupMs = now;
+                if (hasMaceInInventory(player) && (!player.onGround() || player.fallDistance >= 0.6)) {
+                    pendingStunSlamAxeMs = now;
+                }
+                CombatEvent ev = new CombatEvent(CombatEventType.SHIELD_DISABLE, relMs, "Disabled opponent Shield");
+                addEvent(ev);
+            }
+        }
 
         // Lowest HP & armor durability tracking
         if (m.lowestSelfHp == null || selfHp < m.lowestSelfHp) {

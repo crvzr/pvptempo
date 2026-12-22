@@ -721,7 +721,7 @@ public final class PracticeDrillEngine {
                     // Rapid 2nd axe click arrived before server cleared isBlocking() flag
                     long ms = now - pendingShieldPunishMs;
                     pendingShieldPunishMs = 0L;
-                    if (ms <= 300L) {
+                    if (ms <= 320L) {
                         TacticCatalog.reportDrillAttempt(mc, activeTactic, "shield_stun", true,
                                 String.format(Locale.ROOT, "Clean Shield Stun! (axe double-click in %dms)", ms));
                     } else {
@@ -735,8 +735,9 @@ public final class PracticeDrillEngine {
             }
         } else if (pendingShieldPunishMs > 0 && (now - pendingShieldPunishMs) <= 600L) {
             long ms = now - pendingShieldPunishMs;
+            if (ms < 15L) return;
             pendingShieldPunishMs = 0L;
-            if (isAxe && ms <= 300L) {
+            if (isAxe && ms <= 320L) {
                 TacticCatalog.reportDrillAttempt(mc, activeTactic, "shield_stun", true,
                         String.format(Locale.ROOT, "Clean Shield Stun! (axe double-click in %dms)", ms));
             } else if (isAxe) {
@@ -746,6 +747,9 @@ public final class PracticeDrillEngine {
                 TacticCatalog.reportDrillAttempt(mc, activeTactic, "shield_stun", false,
                         "Swapped off axe — stay on axe for the quick double-click");
             }
+        } else if (isAxe) {
+            // Singleplayer mob/dummy training (mobs don't hold shields): 1st axe click arms the double-click window
+            pendingShieldPunishMs = now;
         }
     }
 
