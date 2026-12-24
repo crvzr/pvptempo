@@ -73,6 +73,9 @@ public class PvPReviewScreen extends Screen {
 
     // Coach state
     private EditBox coachInput;
+    private EditBox tagInput;
+    private String selectedTagColor = "#FBBF24";
+    private String tagSaveStatus = "";
     private boolean sessionChatMode = false;
     private boolean reviewLoading = false;
     private boolean chatLoading = false;
@@ -105,7 +108,7 @@ public class PvPReviewScreen extends Screen {
     private static String reopenKillEffectId = null;
     private boolean showSettings = false;
     private boolean showCapes = false;
-    private int cosmeticsTab = 0; // 0 = Capes, 1 = Kill Effects, 2 = Totem Effects
+    private int cosmeticsTab = 0; // 0 = Capes, 1 = Kill Effects, 2 = Totem Effects, 3 = Tags
     private String previewTotemEffect = "";
     private int capeTab = 0; // 0 = All, 1 = Pro, 2 = Early Access
     private int capeListScroll = 0;
@@ -195,6 +198,17 @@ public class PvPReviewScreen extends Screen {
         coachInput.setTextColor(0xFFFFFFFF);
         coachInput.setHint(McTheme.uiText(McTheme.isStudio() ? "Ask AI Coach..." : "Ask AI Coach anything (fights, routine, tier gaps)..."));
         addRenderableWidget(coachInput);
+
+        String mcUserInit = GeminiCoachService.getCurrentMcUsername();
+        selectedTagColor = TempoCosmeticsManager.getCustomTagColorHex(mcUserInit);
+        tagInput = new EditBox(this.font, 0, 0, 140, 12, McTheme.uiText("Custom Tag"));
+        tagInput.setBordered(false);
+        tagInput.setMaxLength(8);
+        tagInput.setTextColor(0xFFFFFFFF);
+        tagInput.setHint(McTheme.uiText("e.g. ACE, HT1"));
+        String curTag = TempoCosmeticsManager.getCustomTag(mcUserInit);
+        if (!curTag.isEmpty()) tagInput.setValue(curTag);
+        addRenderableWidget(tagInput);
 
         ModConfig cfg = PvPReviewClient.getConfig();
 
@@ -304,6 +318,12 @@ public class PvPReviewScreen extends Screen {
             coachInput.active = showChat;
             if (!showChat) coachInput.setFocused(false);
         }
+        boolean showTag = showCapes && cosmeticsTab == 3 && !congratsBlocking;
+        if (tagInput != null) {
+            tagInput.visible = showTag;
+            tagInput.active = showTag;
+            if (!showTag) tagInput.setFocused(false);
+        }
     }
 
     private void refreshMatches(boolean selectTop) {
@@ -345,6 +365,8 @@ public class PvPReviewScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        ModConfig themeCfg = PvPReviewClient.getConfig();
+        McTheme.setStyle(themeCfg != null ? themeCfg.uiTheme : "STUDIO");
         if (McTheme.isModern() || McTheme.isStudio()) {
             this.renderBlurredBackground(g);
         }
@@ -357,7 +379,8 @@ public class PvPReviewScreen extends Screen {
         McTheme.setStyle(themeCfg != null ? themeCfg.uiTheme : "STUDIO");
         stepSmoothScrolls();
         computeLayout();
-        renderBackground(g, mouseX, mouseY, partialTick);
+        // Screen.renderWithTooltipAndSubtitles already invokes renderBackground once before render;
+        // calling it again here triggers IllegalStateException: Can only blur once per frame.
         hitBoxes.clear();
 
         if (PvPReviewClient.getTracker().isFightActive()) {
@@ -4846,17 +4869,18 @@ public class PvPReviewScreen extends Screen {
         McTheme.drawTempoLogo(g, mx + 12, my + 10);
         McTheme.drawText(g, font, "Cosmetics", mx + 30, my + 11, McTheme.TEXT_WHITE, true);
 
-        int tabX = mx + 30 + McTheme.textWidth(font, "Cosmetics") + 14;
-        String[] cosTabs = {"Capes", "Kill Effects", "Totem Effects"};
+        int tabX = mx + 30 + McTheme.textWidth(font, "Cosmetics") + 10;
+        String[] cosTabs = {"Capes", "Kill FX", "Totem FX", "Tags"};
         for (int ti = 0; ti < cosTabs.length; ti++) {
-            int tw = McTheme.textWidth(font, cosTabs[ti]) + 14;
+            int tw = McTheme.textWidth(font, cosTabs[ti]) + 12;
             boolean activeTab = (cosmeticsTab == ti);
             int idx = ti;
             drawMinimalButton(g, tabX, my + 7, tw, 16, cosTabs[ti], mouseX, mouseY,
                     activeTab, activeTab ? accentCol : McTheme.TEXT_MUTED, () -> {
                         cosmeticsTab = idx;
+                        updateWidgetVisibility();
                     });
-            tabX += tw + 5;
+            tabX += tw + 4;
         }
 
         int closeX = mx + modalW - 22;
@@ -4888,6 +4912,10 @@ public class PvPReviewScreen extends Screen {
             renderKillEffectsTab(g, cfg, hasPro, mx, my + bannerOffset, modalW, modalH - bannerOffset, mouseX, mouseY, now, cosmeticsTab == 2);
             return;
         }
+        if (cosmeticsTab == 3) {
+            renderTagsTab(g, cfg, mcUser, isOwner, mx, my + bannerOffset, modalW, modalH - bannerOffset, mouseX, mouseY);
+            return;
+        }
 
         // Left column: Clean grouped cape list (OWNER for crvzr, DISCORD, PRO, EARLY ACCESS, BOOSTER, Off)
         int listX = mx + 12;
@@ -4902,10 +4930,10 @@ public class PvPReviewScreen extends Screen {
             rows.add("#OWNER");
             for (String id : TempoCosmeticsManager.OWNER_CAPE_IDS) rows.add(id);
         }
-        rows.add("#DISCORD (FREE)");
-        for (String id : TempoCosmeticsManager.DISCORD_CAPE_IDS) rows.add(id);
         rows.add("#PRO");
         for (String id : TempoCosmeticsManager.PRO_CAPE_IDS) rows.add(id);
+        rows.add("#DISCORD (FREE)");
+        for (String id : TempoCosmeticsManager.DISCORD_CAPE_IDS) rows.add(id);
         rows.add("#EARLY ACCESS");
         for (String id : TempoCosmeticsManager.EARLY_ACCESS_CAPE_IDS) rows.add(id);
         rows.add("#BOOSTER");
@@ -5045,12 +5073,18 @@ public class PvPReviewScreen extends Screen {
         // Bottom CTA button
         int btnY = my + modalH - 28;
         boolean needsOwner = TempoCosmeticsManager.isOwnerCape(previewCapeId);
+        boolean needsDrip = TempoCosmeticsManager.isDripCape(previewCapeId);
         boolean needsDiscord = TempoCosmeticsManager.isDiscordCape(previewCapeId);
         boolean needsEarly = TempoCosmeticsManager.isEarlyAccessCape(previewCapeId);
+        boolean hasDrip = TempoCosmeticsManager.hasDripAccess(mcUser);
         boolean isFreeDefault = "tempo_obsidian".equals(previewCapeId) || "tempo_minimal".equals(previewCapeId) || "none".equals(previewCapeId);
-        boolean canEquip = isOwner || isFreeDefault || (needsDiscord && hasDiscord)
-                || (hasPro && !needsOwner && !needsDiscord && (!needsEarly || hasEarlyAccess));
-        if (needsDiscord && !hasDiscord) {
+        boolean canEquip = isOwner || isFreeDefault || (needsDrip && hasDrip) || (needsDiscord && hasDiscord)
+                || ((hasPro || hasDrip) && !needsOwner && !needsDrip && !needsDiscord && (!needsEarly || hasEarlyAccess));
+        if (needsDrip && !hasDrip) {
+            String hint = "PvP Tempo Pro · includes capes, kill & totem FX, and custom tags";
+            int hw = sw(hint, 0.78f);
+            drawScaledText(g, hint, stageCX - hw / 2, infoY + 15, 0xFFFBBF24, false, 0.78f);
+        } else if (needsDiscord && !hasDiscord) {
             String hint = !discordClaimStatus.isEmpty() ? discordClaimStatus : "Run /claim-discord <ign> in Discord";
             int hw = sw(hint, 0.80f);
             drawScaledText(g, hint, stageCX - hw / 2, infoY + 15,
@@ -5079,6 +5113,12 @@ public class PvPReviewScreen extends Screen {
                 cfg.save();
                 TempoCosmeticsManager.selectAsync(cfg, cfg.selectedCape, cfg.showProBadge);
             });
+        } else if (needsDrip) {
+            String payUrl = (mcUser != null && !mcUser.isBlank())
+                    ? "https://pvptempo.com/pay?user=" + mcUser + "&plan=drip"
+                    : "https://pvptempo.com/#buy";
+            drawMinimalButton(g, stageX, btnY, stageW, 18, "Unlock Pro · $6.99",
+                    mouseX, mouseY, true, 0xFFFBBF24, () -> openExternalUrl(payUrl));
         } else if (needsDiscord) {
             int joinW = (stageW - 6) * 54 / 100;
             int claimW = stageW - joinW - 6;
@@ -5094,7 +5134,7 @@ public class PvPReviewScreen extends Screen {
             boolean canTrial = cfg != null && !cfg.isTrialExpired() && !cfg.isTrialActive();
             String lockLbl = canTrial
                     ? (trialLoading ? "Activating..." : "Start 3-Day Free Trial")
-                    : "Get Pro ($4/mo)";
+                    : "Get Pro ($4.99/mo)";
             drawMinimalButton(g, stageX, btnY, stageW, 18, lockLbl,
                     mouseX, mouseY, true, accentCol, () -> {
                         if (canTrial) {
@@ -5103,6 +5143,109 @@ public class PvPReviewScreen extends Screen {
                             openExternalUrl("https://pvptempo.com/#pricing");
                         }
                     });
+        }
+    }
+
+    private void renderTagsTab(GuiGraphics g, ModConfig cfg, String mcUser, boolean isOwner,
+                               int mx, int my, int modalW, int modalH, int mouseX, int mouseY) {
+        boolean hasDrip = isOwner || TempoCosmeticsManager.hasDripAccess(mcUser);
+        String dispName = (mcUser != null && !mcUser.isBlank()) ? mcUser : "Player";
+        String draft = tagInput != null ? tagInput.getValue().trim() : "";
+        int parsedCol = 0xFFFBBF24;
+        try {
+            if (selectedTagColor != null && selectedTagColor.matches("^#[0-9A-Fa-f]{6}$")) {
+                parsedCol = 0xFF000000 | Integer.parseInt(selectedTagColor.substring(1), 16);
+            }
+        } catch (NumberFormatException ignored) {}
+
+        int padX = mx + 16;
+        int innerW = modalW - 32;
+        int y = my + 38;
+
+        // Live nameplate preview box
+        McTheme.drawCleanCard(g, padX, y, innerW, 44, 0xFF0E0E13, 0xFF22222A);
+        drawScaledText(g, "IN-GAME NAMEPLATE PREVIEW", padX + 10, y + 7, McTheme.TEXT_DIM, false, 0.72f);
+        String prefix = draft.isEmpty() ? "T/ " : ("[" + draft + "] ");
+        int prefixCol = draft.isEmpty() ? (isOwner ? 0xFFE5192B : 0xFFFFFFFF) : parsedCol;
+        int pw = McTheme.textWidth(font, prefix);
+        int nw = McTheme.textWidth(font, dispName);
+        int previewX = padX + (innerW - (pw + nw)) / 2;
+        McTheme.drawText(g, font, prefix, previewX, y + 23, prefixCol, true);
+        McTheme.drawText(g, font, dispName, previewX + pw, y + 23, McTheme.TEXT_WHITE, true);
+        y += 54;
+
+        // Tag input field
+        drawScaledText(g, "CUSTOM TAG (1–8 CHARACTERS)", padX, y, McTheme.TEXT_MUTED, false, 0.74f);
+        y += 12;
+        McTheme.drawCleanCard(g, padX, y, innerW, 22, 0xFF111116, (tagInput != null && tagInput.isFocused()) ? parsedCol : 0xFF27272E);
+        if (tagInput != null) {
+            tagInput.setX(padX + 8);
+            tagInput.setY(y + 6);
+            tagInput.setWidth(innerW - 16);
+            tagInput.visible = true;
+            tagInput.active = true;
+        }
+        y += 30;
+
+        // Colour presets
+        drawScaledText(g, "TAG COLOUR", padX, y, McTheme.TEXT_MUTED, false, 0.74f);
+        y += 12;
+        String[][] presets = {
+                {"Gold", "#FBBF24"}, {"Crimson", "#E5192B"}, {"Ice", "#38BDF8"},
+                {"Violet", "#A855F7"}, {"Emerald", "#4ADE80"}, {"Rose", "#F472B6"}, {"White", "#F4F4F5"}
+        };
+        int gap = 4;
+        int swW = (innerW - gap * (presets.length - 1)) / presets.length;
+        for (int i = 0; i < presets.length; i++) {
+            int bx = padX + i * (swW + gap);
+            String label = presets[i][0];
+            String hex = presets[i][1];
+            int colVal = 0xFF000000 | Integer.parseInt(hex.substring(1), 16);
+            boolean sel = hex.equalsIgnoreCase(selectedTagColor);
+            boolean hov = mouseX >= bx && mouseX < bx + swW && mouseY >= y && mouseY < y + 20;
+            McTheme.drawCleanCard(g, bx, y, swW, 20, sel ? 0xFF1B1B22 : (hov ? 0xFF15151B : 0xFF0E0E13), sel ? colVal : 0xFF26262F);
+            g.fill(bx + 4, y + 6, bx + 10, y + 14, colVal);
+            drawScaledText(g, label, bx + 13, y + 7, sel ? McTheme.TEXT_WHITE : McTheme.TEXT_MUTED, false, 0.68f);
+            hitBoxes.add(new HitBox(bx, y, swW, 20, () -> {
+                selectedTagColor = hex;
+                tagSaveStatus = "";
+            }));
+        }
+        y += 28;
+
+        if (!tagSaveStatus.isEmpty()) {
+            drawScaledText(g, tagSaveStatus, padX, y, 0xFF4ADE80, false, 0.78f);
+        } else {
+            drawScaledText(g, "Visible to all PvP Tempo players in nametags & tab list (or use /tag in Discord).", padX, y, McTheme.TEXT_DIM, false, 0.72f);
+        }
+
+        int btnY = my + modalH - 28;
+        if (hasDrip) {
+            int clearW = 72;
+            int saveW = innerW - clearW - 6;
+            drawMinimalButton(g, padX, btnY, saveW, 18, "Save Tag", mouseX, mouseY, true, parsedCol, () -> {
+                if (cfg == null) return;
+                String clean = draft.replaceAll("[^a-zA-Z0-9_+\\-★✦·]", "");
+                if (clean.length() > 8) clean = clean.substring(0, 8);
+                String lc = clean.toLowerCase(Locale.ROOT);
+                if (lc.equals("dev") || lc.equals("admin") || lc.equals("mod") || lc.equals("staff") || lc.equals("owner")) {
+                    tagSaveStatus = "Reserved staff tags are not allowed.";
+                    return;
+                }
+                tagSaveStatus = "Saved!";
+                TempoCosmeticsManager.selectTagAsync(cfg, clean, selectedTagColor);
+            });
+            drawMinimalButton(g, padX + saveW + 6, btnY, clearW, 18, "Clear", mouseX, mouseY, false, McTheme.TEXT_MUTED, () -> {
+                if (tagInput != null) tagInput.setValue("");
+                tagSaveStatus = "Tag cleared.";
+                if (cfg != null) TempoCosmeticsManager.selectTagAsync(cfg, "", selectedTagColor);
+            });
+        } else {
+            String payUrl = (mcUser != null && !mcUser.isBlank())
+                    ? "https://pvptempo.com/pay?user=" + mcUser + "&plan=drip"
+                    : "https://pvptempo.com/#buy";
+            drawMinimalButton(g, padX, btnY, innerW, 18, "Unlock Pro · $6.99", mouseX, mouseY, true, 0xFFFBBF24,
+                    () -> openExternalUrl(payUrl));
         }
     }
 
@@ -5390,7 +5533,7 @@ public class PvPReviewScreen extends Screen {
             boolean canTrial = cfg != null && !cfg.isTrialExpired() && !cfg.isTrialActive();
             String lockLbl = canTrial
                     ? (trialLoading ? "Activating..." : "Start 3-Day Free Trial")
-                    : "Get Pro ($4/mo)";
+                    : "Get Pro ($4.99/mo)";
             drawMinimalButton(g, stageX, btnY, equipW, 18, lockLbl,
                     mouseX, mouseY, true, accentCol, () -> {
                         if (canTrial) {

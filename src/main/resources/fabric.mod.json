@@ -3,7 +3,7 @@
   "id": "pvpreview",
   "version": "${version}",
   "name": "PvP Tempo",
-  "description": "Local-first Minecraft PvP combat review, hit confirmation telemetry, and AI coaching — pvptempo.com.",
+  "description": "Post-duel fight stats, health timeline, replays, practice drills, and capes.",
   "authors": [
     "Alden"
   ],

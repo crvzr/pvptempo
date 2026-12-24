@@ -496,7 +496,15 @@ public final class PracticeDrillEngine {
             TacticCatalog.reportDrillAttempt(mc, activeTactic, "prerail", true,
                     String.format(Locale.ROOT, "Clean Prerail! (rail -> bow -> cart -> boom in %dms)", totalMs));
         } else if ("xbow_cart".equals(activeTactic) && pendingXbowCartMs > 0 && cartId == pendingXbowCartId) {
-            long totalMs = (pendingXbowShotMs > 0 ? pendingXbowShotMs : now) - pendingXbowCartMs;
+            boolean firedAfterCart = pendingXbowShotMs > 0
+                    || (lastCrossbowFireClickMs >= pendingXbowCartMs && (now - lastCrossbowFireClickMs) <= 1200L);
+            if (!firedAfterCart) {
+                clearCartStates();
+                TacticCatalog.reportDrillAttempt(mc, activeTactic, "xbow_cart", false,
+                        "Cart disappeared without a crossbow shot");
+                return;
+            }
+            long totalMs = (pendingXbowShotMs > 0 ? pendingXbowShotMs : lastCrossbowFireClickMs) - pendingXbowCartMs;
             clearCartStates();
             TacticCatalog.reportDrillAttempt(mc, activeTactic, "xbow_cart", true,
                     String.format(Locale.ROOT, "Clean Xbow Cart! (boom in %dms)", totalMs));

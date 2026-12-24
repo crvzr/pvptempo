@@ -47,7 +47,7 @@ public final class TempoCosmeticsManager {
             "tempo_crown"
     };
     public static final String[] PRO_CAPE_IDS = {
-            "tempo_obsidian", "tempo_minimal", "tempo_inferno", "tempo_cyber",
+            "tempo_eclipse", "tempo_obsidian", "tempo_minimal", "tempo_inferno", "tempo_cyber",
             "tempo_glacier", "tempo_void", "tempo_sakura"
     };
     public static final String[] EARLY_ACCESS_CAPE_IDS = {
@@ -60,7 +60,7 @@ public final class TempoCosmeticsManager {
             "tempo_discord"
     };
     public static final String[] CAPE_IDS = {
-            "tempo_obsidian", "tempo_minimal", "tempo_discord", "tempo_inferno", "tempo_cyber",
+            "tempo_eclipse", "tempo_obsidian", "tempo_minimal", "tempo_discord", "tempo_inferno", "tempo_cyber",
             "tempo_glacier", "tempo_void", "tempo_sakura",
             "tempo_founder", "tempo_nebula", "tempo_booster", "none"
     };
@@ -124,6 +124,7 @@ public final class TempoCosmeticsManager {
         }
         if (isDiscordKillEffect(key)) return hasDiscordAccess(mcUser);
         if (isLimitedKillEffect(key)) return false;
+        if (hasDripAccess(mcUser)) return true;
         return cfg != null && (com.pvpreview.PvPReviewClient.getCoachService().hasActivePro(cfg) || cfg.isTrialActive());
     }
 
@@ -133,6 +134,17 @@ public final class TempoCosmeticsManager {
 
     public static boolean isOwnerCape(String id) {
         return "tempo_crown".equals(id);
+    }
+
+    public static boolean isDripCape(String id) {
+        return "tempo_eclipse".equals(id);
+    }
+
+    public static boolean hasDripAccess(String mcUser) {
+        if (isOwner(mcUser)) return true;
+        if (mcUser == null || mcUser.isBlank()) return false;
+        CosmeticEntry entry = DIRECTORY.get(mcUser.trim().toLowerCase(Locale.ROOT));
+        return entry != null && entry.hasDrip();
     }
 
     public static boolean isEarlyAccessCape(String id) {
@@ -145,6 +157,7 @@ public final class TempoCosmeticsManager {
 
     public static boolean isAnimatedCape(String id) {
         return "tempo_crown".equals(id)
+                || "tempo_eclipse".equals(id)
                 || "tempo_founder".equals(id)
                 || "tempo_nebula".equals(id)
                 || "tempo_inferno".equals(id)
@@ -155,7 +168,7 @@ public final class TempoCosmeticsManager {
                 || "tempo_booster".equals(id);
     }
 
-    public record CosmeticEntry(String tier, String cape, boolean badge) {}
+    public record CosmeticEntry(String tier, String cape, boolean badge, boolean hasDrip, String customTag, int customTagColor) {}
 
     private static final Map<String, CosmeticEntry> DIRECTORY = new ConcurrentHashMap<>();
     private static final Map<String, ClientAsset.ResourceTexture> CAPE_TEXTURES = new ConcurrentHashMap<>();
@@ -169,6 +182,7 @@ public final class TempoCosmeticsManager {
         if (id == null) return "Obsidian";
         return switch (id) {
             case "tempo_crown" -> "[dev] Tempo";
+            case "tempo_eclipse" -> "Eclipse";
             case "tempo_inferno" -> "Inferno";
             case "tempo_cyber" -> "Pulse";
             case "tempo_glacier" -> "Glacier";
@@ -188,6 +202,7 @@ public final class TempoCosmeticsManager {
         if (id == null) return "Matte black · crimson slash";
         return switch (id) {
             case "tempo_crown" -> "Owner Exclusive · [DEV] crest, quartz & redstone";
+            case "tempo_eclipse" -> "Animated · solar eclipse, corona & embers";
             case "tempo_inferno" -> "Animated · molten magma & rising embers";
             case "tempo_cyber" -> "Animated · sweeping cyan & crimson wave";
             case "tempo_glacier" -> "Animated · arctic sapphire & drifting frost";
@@ -207,6 +222,7 @@ public final class TempoCosmeticsManager {
         if (id == null) return "PRO";
         return switch (id) {
             case "tempo_crown" -> "OWNER";
+            case "tempo_eclipse" -> "PRO · ANIM";
             case "tempo_founder", "tempo_nebula" -> "EARLY ACCESS";
             case "tempo_booster" -> "BOOSTER";
             case "tempo_discord" -> "DISCORD";
@@ -223,6 +239,7 @@ public final class TempoCosmeticsManager {
         if (id == null) id = "tempo_obsidian";
         return switch (id) {
             case "tempo_crown"   -> new int[]{0xFFF4F5FA, 0xFFD8DAE6, 0xFF8C90A0, 0xFF121218, 0xFFE5192B, 0xFFE5192B};
+            case "tempo_eclipse" -> new int[]{0xFF07060D, 0xFF180912, 0xFFFBBF24, 0xFFFFFBE8, 0xFFE11D48, 0xFFD99836};
             case "tempo_founder" -> new int[]{0xFF08080C, 0xFF1A140B, 0xFFE8B948, 0xFFFFFAEE, 0xFFF2BC3A, 0xFFE8B948};
             case "tempo_nebula"  -> new int[]{0xFF090716, 0xFF1E1038, 0xFF7238C8, 0xFFFAF5FF, 0xFFC46EFF, 0xFF42F0DC};
             case "tempo_inferno" -> new int[]{0xFF120A0C, 0xFF521208, 0xFF9A2212, 0xFFFFF6E8, 0xFFFF5E1F, 0xFFFF8818};
@@ -418,7 +435,18 @@ public final class TempoCosmeticsManager {
                             String tier = o.has("tier") ? o.get("tier").getAsString() : "pro";
                             String cape = o.has("cape") ? o.get("cape").getAsString() : "tempo_obsidian";
                             boolean badge = !o.has("badge") || o.get("badge").getAsBoolean();
-                            fresh.put(uk, new CosmeticEntry(tier, cape, badge));
+                            boolean hasDrip = o.has("drip") && o.get("drip").isJsonPrimitive() && o.get("drip").getAsBoolean();
+                            String customTag = (o.has("customTag") && o.get("customTag").isJsonPrimitive())
+                                    ? o.get("customTag").getAsString().trim() : "";
+                            int customTagColor = 0xFBBF24;
+                            if (o.has("customTagColor") && o.get("customTagColor").isJsonPrimitive()) {
+                                String rawHex = o.get("customTagColor").getAsString().trim();
+                                if (rawHex.startsWith("#")) rawHex = rawHex.substring(1);
+                                try {
+                                    if (rawHex.length() == 6) customTagColor = Integer.parseInt(rawHex, 16) & 0xFFFFFF;
+                                } catch (NumberFormatException ignored) {}
+                            }
+                            fresh.put(uk, new CosmeticEntry(tier, cape, badge, hasDrip, customTag, customTagColor));
                             if (o.has("discordMember") && o.get("discordMember").isJsonPrimitive() && o.get("discordMember").getAsBoolean()) {
                                 freshDiscord.add(uk);
                             }
@@ -478,7 +506,10 @@ public final class TempoCosmeticsManager {
         String key = mcUser.toLowerCase(Locale.ROOT);
         CosmeticEntry prev = DIRECTORY.get(key);
         String tier = prev != null ? prev.tier() : "pro";
-        DIRECTORY.put(key, new CosmeticEntry(tier, cape, badge));
+        boolean prevDrip = prev != null && prev.hasDrip();
+        String prevTag = prev != null ? prev.customTag() : "";
+        int prevTagCol = prev != null ? prev.customTagColor() : 0xFBBF24;
+        DIRECTORY.put(key, new CosmeticEntry(tier, cape, badge, prevDrip, prevTag, prevTagCol));
 
         String baseUrl = resolveBaseUrl(cfg);
         String license = cfg.licenseKey != null ? cfg.licenseKey.trim() : "";
@@ -499,6 +530,63 @@ public final class TempoCosmeticsManager {
                 return res.statusCode() >= 200 && res.statusCode() < 300;
             } catch (Exception e) {
                 LOGGER.debug("Cosmetics select failed: {}", e.getMessage());
+                return false;
+            }
+        }, EXEC);
+    }
+
+    public static String getCustomTag(String mcUser) {
+        if (mcUser == null || mcUser.isBlank()) return "";
+        CosmeticEntry e = DIRECTORY.get(mcUser.trim().toLowerCase(Locale.ROOT));
+        return (e != null && e.customTag() != null) ? e.customTag() : "";
+    }
+
+    public static String getCustomTagColorHex(String mcUser) {
+        if (mcUser == null || mcUser.isBlank()) return "#FBBF24";
+        CosmeticEntry e = DIRECTORY.get(mcUser.trim().toLowerCase(Locale.ROOT));
+        int col = (e != null) ? (e.customTagColor() & 0xFFFFFF) : 0xFBBF24;
+        return String.format(Locale.ROOT, "#%06X", col);
+    }
+
+    public static CompletableFuture<Boolean> selectTagAsync(ModConfig cfg, String customTag, String customTagColorHex) {
+        if (cfg == null) return CompletableFuture.completedFuture(false);
+        String mcUser = GeminiCoachService.getCurrentMcUsername();
+        if (mcUser.isEmpty()) return CompletableFuture.completedFuture(false);
+
+        String cleanTag = customTag == null ? "" : customTag.trim();
+        String cleanHex = (customTagColorHex != null && customTagColorHex.matches("^#[0-9A-Fa-f]{6}$"))
+                ? customTagColorHex.toUpperCase(Locale.ROOT)
+                : "#FBBF24";
+        int parsedCol = Integer.parseInt(cleanHex.substring(1), 16) & 0xFFFFFF;
+        String cape = (cfg.selectedCape != null && !cfg.selectedCape.isBlank()) ? cfg.selectedCape : "tempo_obsidian";
+
+        String key = mcUser.toLowerCase(Locale.ROOT);
+        CosmeticEntry prev = DIRECTORY.get(key);
+        String tier = prev != null ? prev.tier() : "pro";
+        boolean prevDrip = prev != null && prev.hasDrip();
+        DIRECTORY.put(key, new CosmeticEntry(tier, cape, true, prevDrip || isOwner(mcUser), cleanTag, parsedCol));
+
+        String baseUrl = resolveBaseUrl(cfg);
+        String license = cfg.licenseKey != null ? cfg.licenseKey.trim() : "";
+
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                JsonObject payload = new JsonObject();
+                payload.addProperty("cape", cape);
+                payload.addProperty("badge", true);
+                payload.addProperty("customTag", cleanTag);
+                payload.addProperty("customTagColor", cleanHex);
+                HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(baseUrl + "/v1/cosmetics/select"))
+                        .timeout(Duration.ofSeconds(8))
+                        .header("Content-Type", "application/json")
+                        .header("X-MC-Username", mcUser);
+                if (!license.isEmpty()) b.header("Authorization", "Bearer " + license);
+                HttpResponse<String> res = HTTP.send(
+                        b.POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(payload), StandardCharsets.UTF_8)).build(),
+                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                return res.statusCode() >= 200 && res.statusCode() < 300;
+            } catch (Exception e) {
+                LOGGER.debug("Custom tag save failed: {}", e.getMessage());
                 return false;
             }
         }, EXEC);
@@ -571,7 +659,15 @@ public final class TempoCosmeticsManager {
     }
 
     public static net.minecraft.network.chat.Component prependBadgeIfPro(String playerName, net.minecraft.network.chat.Component orig) {
-        if (orig == null || !hasProBadge(playerName)) return orig;
+        if (orig == null || playerName == null || playerName.isBlank()) return orig;
+        CosmeticEntry entry = DIRECTORY.get(playerName.trim().toLowerCase(Locale.ROOT));
+        if (entry != null && entry.hasDrip() && entry.customTag() != null && !entry.customTag().isEmpty()) {
+            int tagCol = entry.customTagColor() & 0xFFFFFF;
+            return net.minecraft.network.chat.Component.literal("[" + entry.customTag() + "] ")
+                    .withStyle(s -> s.withColor(tagCol).withBold(false))
+                    .append(orig);
+        }
+        if (!hasProBadge(playerName)) return orig;
         int col = isOwner(playerName) ? 0xE5192B : 0xFFFFFF;
         return net.minecraft.network.chat.Component.literal("T/ ")
                 .withStyle(s -> s.withColor(col).withBold(false))

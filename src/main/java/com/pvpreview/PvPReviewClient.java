@@ -150,6 +150,15 @@ public class PvPReviewClient implements ClientModInitializer {
             }
         });
 
+        // Client-side /tempo command to open the PvP Tempo Overview screen directly
+        net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal("tempo")
+                        .executes(ctx -> {
+                            Minecraft mc = Minecraft.getInstance();
+                            mc.execute(() -> mc.setScreen(new PvPReviewScreen(null)));
+                            return 1;
+                        })));
+
         LOGGER.info("PvP Review initialized! Press ';' in-game to open fight analytics & Gemini Coach.");
     }
 

@@ -22,7 +22,8 @@ import java.util.concurrent.CompletableFuture;
 public final class UpdateChecker {
     private static final Logger LOGGER = LoggerFactory.getLogger("pvpreview");
     private static final String PROJECT_ID = "b1MB40Om";
-    private static final String FALLBACK_VERSION = "1.3.7";
+    private static final String TEMPO_VERSION_URL = "https://api.pvptempo.com/v1/version";
+    private static final String FALLBACK_VERSION = "1.4.31";
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(6))
             .build();
@@ -53,6 +54,31 @@ public final class UpdateChecker {
         checked = true;
         String cur = getCurrentVersion();
         CompletableFuture.runAsync(() -> {
+            // 1) Check PvP Tempo API first (always reflects latest pvptempo.com build immediately)
+            try {
+                HttpRequest tempoReq = HttpRequest.newBuilder(URI.create(TEMPO_VERSION_URL))
+                        .timeout(Duration.ofSeconds(6))
+                        .header("User-Agent", "pvptempo/" + cur + " (pvptempo.com)")
+                        .GET()
+                        .build();
+                HttpResponse<String> tempoRes = HTTP.send(tempoReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (tempoRes.statusCode() >= 200 && tempoRes.statusCode() < 300 && tempoRes.body() != null) {
+                    JsonObject obj = JsonParser.parseString(tempoRes.body()).getAsJsonObject();
+                    String ver = obj.has("version") ? stripBuildSuffix(obj.get("version").getAsString()) : "";
+                    if (!ver.isEmpty() && compareSemver(ver, cur) > 0) {
+                        latestVersion = ver;
+                        if (obj.has("downloadUrl") && !obj.get("downloadUrl").getAsString().isBlank()) {
+                            downloadUrl = obj.get("downloadUrl").getAsString().trim();
+                        }
+                        return;
+                    }
+                    if (!ver.isEmpty()) return; // Already up-to-date with pvptempo.com
+                }
+            } catch (Exception e) {
+                LOGGER.debug("Tempo version check fallback: {}", e.getMessage());
+            }
+
+            // 2) Fallback to Modrinth API
             try {
                 HttpRequest req = HttpRequest.newBuilder(
                                 URI.create("https://api.modrinth.com/v2/project/" + PROJECT_ID + "/version"))

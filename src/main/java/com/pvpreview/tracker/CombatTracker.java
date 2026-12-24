@@ -145,6 +145,11 @@ public class CombatTracker {
     private final com.pvpreview.tactics.PracticeDrillEngine drillEngine = new com.pvpreview.tactics.PracticeDrillEngine();
 
     // Deep mode-specific diagnostic trackers (NethPot, SpearMace, Cart, Crystal, Axe/Sword)
+    private final ModeDetector.KitProfile fightKitProfile = new ModeDetector.KitProfile();
+    private PvPMode recentChatModeHint = null;
+    private String recentChatHintOpponent = null;
+    private long recentChatModeHintMs = 0L;
+
     private boolean hadStrengthEffect = false;
     private boolean hadSpeedEffect = false;
     private int strengthTicks = 0;
@@ -632,7 +637,22 @@ public class CombatTracker {
      * (e.g., mcpvp.club, practice duel servers, death messages). Never modifies chat.
      */
     public void onGameMessage(Minecraft mc, String rawMessage) {
-        if (activeFight == null || rawMessage == null || rawMessage.isBlank() || mc.player == null) return;
+        if (rawMessage == null || rawMessage.isBlank() || mc == null || mc.player == null) return;
+
+        // Passively capture match-start / duel-request kit labels even before first hit
+        ModeDetector.ChatModeHint chatHint = ModeDetector.parseChatModeHint(rawMessage);
+        if (chatHint != null) {
+            recentChatModeHint = chatHint.mode();
+            recentChatHintOpponent = chatHint.opponentName();
+            recentChatModeHintMs = System.currentTimeMillis();
+            if (activeFight != null) {
+                ModeDetector.observe(mc.player, fightKitProfile);
+                activeFight.mode = ModeDetector.classify(
+                        fightKitProfile, activeFight.metrics, resolveServerModeHint(mc, activeFight.opponentName));
+            }
+        }
+
+        if (activeFight == null) return;
         // Require at least 2 seconds of fight so duel-start messages never trigger end
         if ((System.currentTimeMillis() - fightStartMs) < 2000L) return;
 
@@ -716,6 +736,7 @@ public class CombatTracker {
         double selfHp = observeTotalHp(player);
         FightMetrics m = activeFight.metrics;
         String id = ModeDetector.itemId(stack);
+        ModeDetector.observeSingleItem(stack, fightKitProfile);
 
         if (stack.is(Items.SPLASH_POTION)) {
             if (now - lastPotThrowMs < 150L) return; // Deduplicate dual-hand/packet double-fires
@@ -728,8 +749,11 @@ public class CombatTracker {
             if (contents != null) {
                 for (MobEffectInstance eff : contents.getAllEffects()) {
                     Holder<MobEffect> type = eff.getEffect();
-                    if (type.is(MobEffects.INSTANT_HEALTH) || type.is(MobEffects.REGENERATION)) {
+                    if (type.is(MobEffects.INSTANT_HEALTH)) {
                         isHeal = true;
+                    } else if (type.is(MobEffects.REGENERATION)) {
+                        isBuff = true;
+                        buffLabel = buffLabel == null ? "Regen" : buffLabel + "+Regen";
                     } else if (type.is(MobEffects.STRENGTH)) {
                         isBuff = true;
                         buffLabel = "Strength";
@@ -878,6 +902,7 @@ public class CombatTracker {
         LivingEntity opp = resolveOpponent(level);
         Double oppDist = opp != null ? (double) player.distanceTo(opp) : null;
         FightMetrics m = activeFight.metrics;
+        ModeDetector.observeSingleItem(stack, fightKitProfile);
 
         if (stack.is(Items.CREEPER_SPAWN_EGG)) {
             m.creeperEggsUsed++;
@@ -1066,9 +1091,11 @@ public class CombatTracker {
             return;
         }
 
-        // 3. Continuously update mode detection while kit/events unfold
+        // 3. Continuously update monotonic kit snapshot & mode detection while kit/events unfold
         if (totalTicks % 20 == 0) {
-            activeFight.mode = ModeDetector.detect(player, m);
+            ModeDetector.observe(player, fightKitProfile);
+            activeFight.mode = ModeDetector.classify(
+                    fightKitProfile, m, resolveServerModeHint(mc, activeFight.opponentName));
         }
 
         // 4. Observe opponent HP / hurtTime to confirm pending attacks
@@ -1690,7 +1717,9 @@ public class CombatTracker {
         ServerData server = mc.getCurrentServer();
         activeFight.serverAddress = server != null ? server.ip : "singleplayer";
         activeFight.result = FightResult.LIVE;
-        activeFight.mode = ModeDetector.detect(mc.player, activeFight.metrics);
+        ModeDetector.observe(mc.player, fightKitProfile);
+        activeFight.mode = ModeDetector.classify(
+                fightKitProfile, activeFight.metrics, resolveServerModeHint(mc, activeFight.opponentName));
         maybeNotifyRival(mc, activeFight.opponentName);
 
         double selfHp = mc.player != null ? observeTotalHp(mc.player) : 20.0;
@@ -1715,6 +1744,15 @@ public class CombatTracker {
             completedCombos.add(currentComboDealt);
             currentComboDealt = 0;
         }
+
+        if (mc.player != null) {
+            ModeDetector.observe(mc.player, fightKitProfile);
+        }
+        activeFight.mode = ModeDetector.classify(
+                fightKitProfile, activeFight.metrics, resolveServerModeHint(mc, activeFight.opponentName));
+        recentChatModeHint = null;
+        recentChatHintOpponent = null;
+        recentChatModeHintMs = 0L;
 
         long now = System.currentTimeMillis();
         // Trim post-round idle samples & arena-reset instant heals (e.g. winner healed to 20 HP right as duel ends)
@@ -1979,7 +2017,20 @@ public class CombatTracker {
         m.repeatedStrafeSide = maxSide;
     }
 
+    private PvPMode resolveServerModeHint(Minecraft mc, String oppName) {
+        PvPMode sbMode = ModeDetector.extractScoreboardMode(mc);
+        if (sbMode != null) return sbMode;
+        if (recentChatModeHint != null && (System.currentTimeMillis() - recentChatModeHintMs) <= 45_000L) {
+            if (recentChatHintOpponent == null
+                    || (oppName != null && recentChatHintOpponent.equalsIgnoreCase(oppName))) {
+                return recentChatModeHint;
+            }
+        }
+        return null;
+    }
+
     private void resetAccumulators() {
+        fightKitProfile.reset();
         pendingAttacks.clear();
         trackedCrystals.clear();
         trackedCarts.clear();
